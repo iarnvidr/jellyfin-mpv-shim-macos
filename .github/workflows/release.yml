@@ -42,7 +42,7 @@ jobs:
       - run: uv run --locked python work/build.py
       - run: uv run --locked python work/package.py
       - name: Record checksums
-        run: (cd outputs && shasum -a 256 *.dmg *-Apple-Silicon.zip *-Source.zip > SHA256SUMS)
+        run: (cd outputs && shasum -a 256 *.dmg *-Apple-Silicon.zip *-Source.zip *-Build-Manifest.json > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: Jellyfin-Player-release-candidate-${{ github.ref_name }}
@@ -127,7 +127,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ARCHIVE="artifacts/Jellyfin-Player-$(cat VERSION)-Apple-Silicon.zip"
-          python3 scripts/release.py sign "$ARCHIVE" --sign-update "$(find /tmp/sparkle -name sign_update -type f | head -1)" > signature.json
+          SIGN_UPDATE="$(find /tmp/sparkle -name sign_update -type f | head -1)"
+          python3 scripts/release.py sign "$ARCHIVE" --sign-update "$SIGN_UPDATE" --public-key work/sparkle-public-key.txt > signature.json
           python3 -c 'import json,sys; sys.path.insert(0,"scripts"); import release; release.write_signature_assets("artifacts",json.load(open("signature.json")),sys.argv[1])' "$(basename "$ARCHIVE")"
           gh release create '${{ inputs.preview_tag }}' artifacts/* --draft --prerelease --verify-tag --title '${{ inputs.preview_tag }}' --notes 'Signed preview from CI run ${{ inputs.run_id }}; operator verification required before publishing. No production feed update.'
   draft:

@@ -37,10 +37,13 @@ class ReleaseTests(unittest.TestCase):
             tool.write(b"tool"); tool.flush()
             result = unittest.mock.Mock(stdout='sparkle:edSignature="signed"', stderr='')
             with unittest.mock.patch.object(release.subprocess, "run", return_value=result) as run:
-                self.assertEqual(release.sign_archive(archive.name, "private", tool.name)["edSignature"], "signed")
-                args = run.call_args
-                self.assertEqual(args.args[0][1:3], ["--ed-key-file", "-"])
-                self.assertEqual(args.kwargs["input"], "private")
+                self.assertEqual(release.sign_archive(archive.name, "private", tool.name, tool.name)["edSignature"], "signed")
+                self.assertEqual(run.call_count, 2)
+                sign_args = run.call_args.args[0]
+                self.assertEqual(sign_args[1:3], ["--ed-key-file", "-"])
+                self.assertEqual(run.call_args_list[0].kwargs["input"], "private")
+                self.assertEqual(run.call_count, 1)
+                self.assertNotIn("private", sign_args)
     def test_signature_structured_and_bad_output_rejected(self):
         self.assertEqual(release.parse_signature('sparkle:edSignature="abc123=="'), {"edSignature":"abc123==","algorithm":"EdDSA","format":"Sparkle"})
         with self.assertRaises(ValueError): release.parse_signature("no signature")
@@ -65,6 +68,6 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(row,f"{release.checksum(sig)}  signature.json")
     def test_signer_secret_is_not_argument(self):
         with tempfile.NamedTemporaryFile() as archive:
-            with self.assertRaises((FileNotFoundError, ValueError)): release.sign_archive(archive.name,None,"nonexistent-sign_update")
+            with self.assertRaises((FileNotFoundError, ValueError)): release.sign_archive(archive.name,None,"nonexistent-sign_update","missing-public-key")
 
 if __name__ == "__main__": unittest.main()

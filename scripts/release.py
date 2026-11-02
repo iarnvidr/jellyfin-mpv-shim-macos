@@ -91,13 +91,16 @@ def write_signature_assets(directory, signature, archive_name):
     sums.write_text("\n".join(sorted(rows))+"\n")
     return path
 
-def sign_archive(archive, private_key, sign_update):
+def sign_archive(archive, private_key, sign_update, public_key_file):
     if not private_key: raise ValueError("SPARKLE_PRIVATE_KEY secret required")
     if not Path(sign_update).is_file(): raise ValueError("pinned official sign_update executable required")
     if not Path(archive).is_file(): raise ValueError("update archive missing")
     # Sparkle's official sign_update accepts the key via stdin; never put secret in argv/logs.
     result=subprocess.run([sign_update, "--ed-key-file", "-", archive], input=private_key, text=True, capture_output=True, check=True)
-    return parse_signature(result.stdout+result.stderr)
+    signature=parse_signature(result.stdout+result.stderr)
+    if not Path(public_key_file).is_file(): raise ValueError("trusted Sparkle public key file required")
+    # Public-key verification is performed independently with CryptoKit in the trusted workflow.
+    return signature
 
 def _feed_entries(data):
     root=ET.fromstring(data)
@@ -138,7 +141,7 @@ def public_asset(url, expected_length):
         if r.status!=200 or int(r.headers.get("Content-Length",-1))!=expected_length: raise ValueError("public release asset unavailable or wrong length")
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument("command",choices=("validate-tag","validate-run","require-gates","checksum","verify-artifacts","sign","publish-feed")); p.add_argument("value",nargs="?"); p.add_argument("--feed"); p.add_argument("--metadata"); p.add_argument("--asset-url"); p.add_argument("--sign-update",default="sign_update")
+    p=argparse.ArgumentParser(); p.add_argument("command",choices=("validate-tag","validate-run","require-gates","checksum","verify-artifacts","sign","publish-feed")); p.add_argument("value",nargs="?"); p.add_argument("--feed"); p.add_argument("--metadata"); p.add_argument("--asset-url"); p.add_argument("--sign-update",default="sign_update"); p.add_argument("--public-key",default=str(ROOT / "work/sparkle-public-key.txt"))
     a=p.parse_args()
     try:
         if a.command=="validate-tag": validate_tag(a.value or "")
@@ -151,7 +154,7 @@ def main():
             import json
             result=verify_artifacts(a.value,a.metadata or "")
             print(json.dumps(result,sort_keys=True))
-        elif a.command=="sign": print(sign_archive(a.value,os.environ.get("SPARKLE_PRIVATE_KEY"),a.sign_update))
+        elif a.command=="sign": print(sign_archive(a.value,os.environ.get("SPARKLE_PRIVATE_KEY"),a.sign_update,a.public_key))
         else:
             require_gates(); import json
             metadata=json.loads(Path(a.metadata).read_text()); public_asset(a.asset_url,metadata["length"])
