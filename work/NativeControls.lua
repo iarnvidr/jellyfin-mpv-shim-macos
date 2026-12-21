@@ -59,12 +59,40 @@ do
         end
     end
     mp.register_script_message('jellyfin-native-edit', edit)
+    if mp.observe_property then
+        mp.observe_property('user-data/jellyfin-title-inset', 'number', function(_, pixels)
+            if pixels then send({t='mac-inset', pixels=pixels}) end
+        end)
+    end
+    -- Route the Mac menu through the very same visible targets as the mouse.
+    -- Recheck after the menu poll so a stale command cannot navigate behind
+    -- a dialog, through the PIN screen, or over a playing video.
+    local function navigation_target(name)
+        if not state.active or state.phud.mode or modal_active() or active_menu()
+            or state.dd_open or state.tb_menu then return end
+        local n = state.byid['nav-' .. name]
+        if n and not n.dis and (n.click or n.t == 'textbox') and visible(n) then return n end
+    end
+    mp.register_script_message('jellyfin-navigate', function(name)
+        if name ~= 'back' and name ~= 'forward' and name ~= 'home' and name ~= 'search' then return end
+        local n = navigation_target(name)
+        if not n then return end
+        if name == 'search' then
+            focus_textbox(n)
+            tb_key('CTRLA')
+        else
+            if focused_node() then blur() end
+            send_click(n)
+        end
+    end)
     local last_edit, last_ax, last_scene
     local generation = 0
     mp.add_periodic_timer(0.1, function()
         local node = focused_node()
         local tb = node and tb_state(node)
-        local editing = {focused=node ~= nil,
+        local editing = {focused=node ~= nil, playback=state.phud.mode or false,
+            back=navigation_target('back') ~= nil, forward=navigation_target('forward') ~= nil,
+            home=navigation_target('home') ~= nil, search=navigation_target('search') ~= nil,
             selection=tb ~= nil and not node.mask and tb.sel ~= nil and tb.sel ~= tb.cursor,
             undo=tb ~= nil and #tb.mac_history.undo > 0,
             redo=tb ~= nil and #tb.mac_history.redo > 0}
@@ -109,6 +137,7 @@ do
                         x2, y2 = math.min(x2, clip.x2), math.min(y2, clip.y2)
                     end
                     local text = n.ax_label or n.text or n.label or n.tip or n.ph or ''
+                    if text == '' then text = n.tip or n.ph or '' end
                     local value = n.value
                     if role == 'text' then
                         value = n.mask and '' or tb_state(n).text
@@ -118,7 +147,8 @@ do
                     controls[#controls+1] = {id=n.id or ('label-'..index), role=role,
                         label=n.mask and (n.ph or n.tip or 'Password') or text, value=value, secure=n.mask or false,
                         enabled=not n.dis, x=x1, y=y1, w=x2-x1, h=y2-y1,
-                        focused=state.focus == n.id or state.nav == n.id, min=n.min, max=n.max, generation=generation}
+                        focused=n.id ~= nil and (state.focus == n.id or state.nav == n.id),
+                        min=n.min, max=n.max, generation=generation}
                     if role == 'popup' and state.dd_open == n.id then
                         for option, label in ipairs(n.items or {}) do
                             controls[#controls+1] = {id=n.id..':option:'..option, control=n.id,

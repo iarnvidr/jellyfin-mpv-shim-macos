@@ -9,11 +9,98 @@ def patch_title_header(element):
     # header still needs a drag/double-click hit area, including no-scrim themes.
     if getattr(element, 'id', None) == 'hud-topbar':
         element.window_drag = True
+    elif getattr(element, 'id', None) == 'hud-back':
+        element.tip = 'Stop and return to library (⌘L)'
+    elif getattr(element, 'id', None) == 'hud-fs':
+        element.tip = 'Toggle full screen (⌃⌘F)'
+    elif getattr(element, 'id', None) == 'hud-pp':
+        icons = [getattr(child, 'name', '') for child in element.children]
+        element.tip = 'Pause (Space)' if 'pause' in icons else 'Play (Space)'
+    elif getattr(element, 'id', None) == 'hud-settings':
+        element.tip = 'Playback settings'
+    elif getattr(element, 'id', None) == 'hud-vol':
+        element.tip = 'Volume'
+    elif getattr(element, 'id', None) == 'hud-seek':
+        element.tip = 'Playback position'
     for child in getattr(element, 'children', ()):
         patch_title_header(child)
     child = getattr(element, 'child', None)
     if child is not None:
         patch_title_header(child)
+
+
+def chrome_height(width):
+    return 120 if width < 740 else 60
+
+
+def install_navigation(chrome):
+    """Keep the upstream fit probe, themes, history stack and page callbacks."""
+    original_bar = chrome.chrome_bar
+    original_chrome = chrome.chrome
+
+    def bar(browser, compact, **kwargs):
+        result = original_bar(browser, compact, **kwargs)
+        # Gradient themes wrap the row in a stack.
+        row = result.children[-1] if isinstance(result, chrome.Stack) else result
+        items = row.children
+        if not items or items[0].id not in ('nav-back', 'nav-home'):
+            return result
+        if items[0].id == 'nav-back':
+            items.pop(0)
+        history = lambda x, y: chrome.open_history_menu(browser, x, y)
+
+        def arrow(name, direction, label, action, enabled):
+            return chrome.Button('', id='nav-' + name, icon='chevron_' + direction,
+                                 icon_size=22, w=44, h=44, min_w=44, pad=10,
+                                 disabled=not enabled, tip=label, on_click=action,
+                                 on_context=history if enabled else None,
+                                 **chrome.theme.chrome_button_style())
+
+        items[:0] = [
+            arrow('back', 'left', 'Back (⌘[)', browser.go_back, browser._nav.can_go_back),
+            arrow('forward', 'right', 'Forward (⌘])', browser.go_forward, browser._nav.can_go_forward),
+        ]
+        for control in items:
+            if compact and isinstance(control, chrome.Button) and control.id and control.id.startswith('nav-'):
+                control.w = control.h = 44
+            if control.id == 'nav-home':
+                control.tip = 'Home (⇧⌘H)'
+            elif control.id == 'nav-search':
+                control.tip = 'Find in Library (⌘F)'
+                control.min_w = 100
+            elif control.id == 'nav-settings':
+                control.tip = 'Settings (⌘,)'
+        return result
+
+    def responsive(browser, width):
+        result = original_chrome(browser, width)
+        row = result.children[-1] if isinstance(result, chrome.Stack) else result
+        if chrome_height(width) == 60:
+            return result
+        # Keep search usable with both the server and profile pickers visible.
+        # Preserve the same widget instances, IDs and handlers across sizes.
+        second = [c for c in row.children if c.id in
+                  ('nav-server', 'nav-user', 'nav-search', 'nav-search-go')]
+        row.children = [c for c in row.children if c not in second]
+        row.gap = 4
+        row.pad = (8, 8)
+        if width < 440:
+            row.children = [c for c in row.children if c.id]  # drop title and spacers
+            row.justify = 'between'
+        for control in second:
+            if control.id == 'nav-search':
+                control.w = None
+                control.flex = 1
+                control.min_w = 84
+            elif control.id in ('nav-server', 'nav-user'):
+                control.min_w = 64
+                control.max_w = min(170, int(width * .24))
+        lower = chrome.Row(second, pad=(8, 8), gap=6, align='center', h=60,
+                           bg=chrome.theme.PANEL_BG)
+        return chrome.Box([result, lower], h=120, align='stretch')
+
+    chrome.chrome_bar = bar
+    chrome.chrome = responsive
 
 
 def patch_volume_persistence(player):
@@ -106,6 +193,10 @@ def apply(resources, package):
             # redacted tail, drained continuously, for startup failure reports.
             args = [*args, '--terminal=yes', '--title=Jellyfin Player', f'--volume-max={MAX_VOLUME}',
                     '--input-media-keys=no', '--keepaspect-window=no']
+            if keywords['env'].get('JELLYFIN_PLAYER_HOSTED') == '1':
+                # Match LSUIElement before AppKit activates. mpv otherwise
+                # promotes itself to regular and competes with the Dock host.
+                args.append('--macos-app-activation-policy=accessory')
             keywords.update(stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             original_popen(self, args, *positional, **keywords)
             startup.record_engine(self)
@@ -183,15 +274,16 @@ def apply(resources, package):
     if not renderer.exists():
         renderer.write_text(text)
     renderer_app._RENDERER = str(renderer)
-    original_render = renderer_app.MpvtkApp._render
-    def render(self):
-        before = self.build_errors
-        result = original_render(self)
-        return result
-    renderer_app.MpvtkApp._render = render
+    original_dispatch = renderer_app.MpvtkApp._dispatch
+    def dispatch(self, event):
+        if event.get('t') == 'mac-inset':
+            self._mac_inset = event['pixels']
+            self.invalidate()
+            return
+        return original_dispatch(self, event)
+    renderer_app.MpvtkApp._dispatch = dispatch
 
     from jellyfin_mpv_shim.player_window import WindowMixin
-    original_chrome = WindowMixin.window_chrome_state
     original_raise = WindowMixin.raise_window
     def raise_window(self):
         import time
@@ -217,17 +309,8 @@ def apply(resources, package):
         logging.getLogger('window').warning('Native window activation was not confirmed: %s',ack)
         raise RuntimeError('The native player window did not acknowledge activation')
     WindowMixin.raise_window = raise_window
-    def chrome(self):
-        state = original_chrome(self)
-        state['title_bar_inset'] = 0
-        try:
-            if self._player.border and not self._player.fullscreen:
-                state['title_bar_inset'] = 32 * (self._player.display_hidpi_scale or 1)
-        except Exception:
-            pass
-        return state
-    WindowMixin.window_chrome_state = chrome
-
+    from jellyfin_mpv_shim.mpvtk_browser import window_chrome
+    install_navigation(window_chrome)
     from jellyfin_mpv_shim.mpvtk_browser.app import MpvtkBrowser
     from jellyfin_mpv_shim.mpvtk_browser.settings import SettingsMixin
     original_settings = SettingsMixin.open_settings
@@ -239,21 +322,11 @@ def apply(resources, package):
             original_settings(self, tab)
     SettingsMixin.open_settings = open_settings
     from jellyfin_mpv_shim.mpvtk import Box, Column, Row, Text, Button, scaling
-    original_refresh = MpvtkBrowser.refresh_window_controls
-    def refresh(self):
-        original_refresh(self)
-        try:
-            inset = (self.controller.window_chrome_state() or {}).get('title_bar_inset', 0)
-            if inset != getattr(self, '_mac_inset', 0):
-                self._mac_inset = inset
-                self.invalidate()
-        except Exception:
-            pass
-    MpvtkBrowser.refresh_window_controls = refresh
     original_build = MpvtkBrowser.build
     def build(self, size):
-        inset = scaling.dip(getattr(self, '_mac_inset', 0))
+        inset = scaling.dip(getattr(self.app, '_mac_inset', 0))
         w, h = size
+        self.CHROME_H = chrome_height(w)
         content = original_build(self, (w, max(1, h - inset)))
         return Column([Box(h=inset), content], w=w, h=h, align='stretch') if inset else content
     MpvtkBrowser.build = build

@@ -10,7 +10,9 @@ This is a preview for **Apple Silicon (arm64), macOS 15.7.9 or later**. Native m
 
 Jellyfin Player uses the Dock and Command-Tab. If another installed version holds the shared settings lock, a dialog identifies it and asks you to quit it. Startup failures offer **Copy Diagnostics** and **Open Logs**.
 
-Use the native macOS menu bar for playback, audio tracks, subtitles, video options, and window controls. **Jellyfin Player → Settings…** (Command-comma) opens settings, and **Check for Updates…** opens Sparkle. The player's right-click and Control-click menus are removed.
+Use the native macOS menu bar for playback, audio tracks, subtitles, video options, and window controls. **Jellyfin Player → Settings…** (Command-comma) opens settings, and **Check for Updates…** opens Sparkle.
+
+Use the two arrows in the library toolbar to go back (⌘[) or forward (⌘]). Control-click an enabled arrow to jump through history. ⇧⌘H opens Home and ⌘F selects the library search box. In a narrow window, search and the server and profile pickers move to a second row. During video playback, ⌘L stops the video and returns to the library. Use **Window → Show Player** to bring playback forward without stopping it.
 
 macOS Now Playing and system media commands belong to the Jellyfin Player Dock app, with Jellyfin artwork and the current media title, position, duration and playback state.
 

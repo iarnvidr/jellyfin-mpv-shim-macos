@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'work'))
 from mac_menu import NativeMenus
-from local_compat import patch_title_header
+from local_compat import patch_title_header, install_navigation
 
 
 def entries(model):
@@ -37,6 +37,69 @@ class NativeMenuTests(unittest.TestCase):
         model = self.menu.model()
         return next(item['command'] for item in entries(model['menus'] + model['application'])
                     if item.get('title') == title)
+
+    def test_browser_shortcuts_follow_renderer_and_respect_text_editing(self):
+        self.engine.command = Mock(return_value=dict(home=True, back=True, search=True, focused=True))
+        menu = {i.get('title'): i for i in entries(self.menu.model()['menus'])}
+        self.assertEqual(menu['Forward']['key'], ']')
+        self.assertFalse(menu['Forward']['enabled'])
+        self.assertFalse(menu['Increase Volume']['enabled'])
+        self.assertFalse(self.menu.request('nav-forward')['ok'])
+        for label, key, name in [('Back', '[', 'back'), ('Home', 'h', 'home'),
+                                 ('Find in Library…', 'f', 'search')]:
+            self.assertEqual(menu[label]['key'], key)
+            self.assertTrue(self.menu.request(menu[label]['command'])['ok'])
+            self.engine.command.assert_called_with('script-message', 'jellyfin-navigate', name)
+        self.engine.command.return_value = {}
+        self.assertFalse(self.menu.request('nav-back')['ok'])
+
+    def test_window_actions_in_full_screen(self):
+        self.engine.fullscreen = True
+        self.assertFalse(self.menu.request('zoom')['ok'])
+        self.assertFalse(self.menu.request('minimize')['ok'])
+        self.assertTrue(self.menu.request('fullscreen')['ok'])
+
+    def test_return_to_library_distinguishes_video_from_background_audio(self):
+        self.engine.command = Mock(return_value={'playback': True})
+        command = self.command('Stop and Show Library')
+        self.assertTrue(self.menu.request(command)['ok'])
+        self.pm.stop_to_browser.assert_called_once()
+        self.engine.command.return_value = {'playback': False}
+        self.assertFalse(self.menu.request(command)['ok'])
+        self.assertTrue(self.menu.request(self.command('Show Library'))['ok'])
+        self.ui.activate.assert_called_once()
+        self.pm.stop_to_browser.assert_called_once()
+
+    def test_history_controls_use_real_layout_and_callbacks(self):
+        from jellyfin_mpv_shim.mpvtk_browser import window_chrome as chrome
+        from jellyfin_mpv_shim.mpvtk.layout import layout
+        from unittest.mock import patch
+        browser = Mock(_offline=False, controller=None, window_controls=False,
+                       route={'kind': 'home'}, server=None, TITLE_MIN_W=120)
+        browser._users.return_value = [{'name': 'Alice'}, {'name': 'Family profile'}]
+        browser.source.servers.return_value = [{'name': 'Films', 'uuid': 'a'}, {'name': 'TV', 'uuid': 'b'}]
+        browser._nav.forward = []
+        with patch.object(chrome, 'chrome_bar', chrome.chrome_bar), patch.object(chrome, 'chrome', chrome.chrome):
+            install_navigation(chrome)
+            widths = (320, 375, 640, 740, 1280)
+            for width in widths:
+                for back in (False, True):
+                    browser._nav.can_go_back = back
+                    browser._nav.can_go_forward = not back
+                    bar = chrome.chrome(browser, width)
+                    nodes, handlers = layout(bar, width, bar.h)
+                    byid = {n.get('id'): n for n in nodes}
+                    self.assertGreaterEqual(byid['nav-search']['w'], 84)
+                    for name, enabled in [('nav-back', back), ('nav-forward', not back)]:
+                        self.assertEqual(bool(byid[name].get('click')), enabled)
+                        self.assertEqual(byid[name]['w'], 44)
+                        if enabled:
+                            handlers[name]['click']()
+                    for key in ('nav-home', 'nav-settings', 'nav-search', 'nav-search-go', 'nav-user', 'nav-server'):
+                        self.assertLessEqual(byid[key]['x'] + byid[key]['w'], width)
+                        self.assertGreater(byid[key]['w'], 0)
+            self.assertEqual(browser.go_back.call_count, len(widths))
+            self.assertEqual(browser.go_forward.call_count, len(widths))
 
     def test_tracks_keep_labels_selection_and_upstream_handlers(self):
         rows = list(entries(self.menu.model()['menus']))
