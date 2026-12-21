@@ -21,6 +21,7 @@ let payload: [String: Any] = [
     "activationPolicy": app?.activationPolicy.rawValue ?? -1,
     "hidden": app?.isHidden ?? false,
     "windows": windows.count,
+    "windowIDs": windows.compactMap { $0[kCGWindowNumber as String] as? Int },
     "windowNames": windows.compactMap { $0[kCGWindowName as String] as? String },
     "windowBounds": windows.compactMap { $0[kCGWindowBounds as String] as? [String: Any] }
 ]
@@ -148,6 +149,10 @@ def verify_same_app_restore(exe, config, env, owner_pid, probe_bin, host_pid, ev
     deadline=time.monotonic()+5
     while time.monotonic()<deadline and not ipc_property(endpoint,'window-minimized'): time.sleep(0.1)
     if not ipc_property(endpoint,'window-minimized'): raise RuntimeError('actual app window did not minimize')
+    # Give the Dock host's delayed activation handler a chance to fire.
+    time.sleep(.6)
+    if not ipc_property(endpoint, 'window-minimized'):
+        raise RuntimeError('the host undid Minimize without an explicit reopen')
     second=run([str(exe),'--config',str(config)],env=env,timeout=15)
     if second.returncode!=0: raise RuntimeError('second launch failed to acknowledge the running app')
     deadline=time.monotonic()+10
@@ -350,6 +355,9 @@ def verify_header_fill(endpoint, evidence):
     from jellyfin_mpv_shim.mpvtk.widgets import Row, Stack, Button
     from jellyfin_mpv_shim.mpvtk.layout import layout
     from local_compat import patch_title_header
+    inset = ipc_property(endpoint, 'user-data/jellyfin-title-inset')
+    if not isinstance(inset, (float, int)) or not 0 <= inset < 256:
+        raise RuntimeError(f'missing or unusable AppKit content inset: {inset}')
     header = Row([Button('Back', id='smoke-back', on_click=lambda: None)],
                  id='hud-topbar', w=800, h=80, window_drag=False)
     tree = Stack([header])
@@ -538,8 +546,13 @@ def main():
             raise RuntimeError(f'player has the wrong visible window title: {state["windowNames"]}')
         result['tests'].append(verify_native_menus(evidence/'native-menus', {proc.pid, state['pid']}))
         result['tests'].append(verify_native_settings_and_accessibility(proc.pid, state['pid'], evidence))
-        shot=run(['/usr/sbin/screencapture','-x',str(evidence/'player.png')],timeout=20)
-        result['tests'].append({'name':'screen capture', 'status':'captured' if shot.returncode == 0 else 'unavailable', 'message':shot.stderr})
+        owner = json.loads(run([str(probe_bin), str(state['pid'])], timeout=10).stdout)
+        if owner.get('activationPolicy') != 1:
+            raise RuntimeError('The video window registered as a second Dock application')
+        result['tests'].append({'name': 'video window belongs to an accessory process', 'passed': True})
+        if owner.get('windowIDs'):
+            shot=run(['/usr/sbin/screencapture','-x','-l',str(owner['windowIDs'][0]),str(evidence/'player.png')],timeout=20)
+            result['tests'].append({'name':'screen capture', 'status':'captured' if shot.returncode == 0 else 'unavailable', 'message':shot.stderr})
         result['tests'].append({'name':'native app liveness and ownerPID window','launcherPID':proc.pid,'ownerPID':state['pid'],'ownerDetails':owner_details,'windowCount':windows,'passed':True})
         player=moved/'Contents/Resources/mpv.app/Contents/MacOS/mpv'
         if not player.is_file(): raise RuntimeError(f'branded mpv executable missing: {player}')

@@ -71,15 +71,28 @@ class NativeMenus:
         def property_toggle(name):
             setattr(engine, name, not getattr(engine, name))
 
+        def navigate(title, name, key, modifiers=None):
+            return item(title, 'nav-' + name,
+                        lambda: engine.command('script-message', 'jellyfin-navigate', name),
+                        enabled=ready and editing.get(name, False), key=key, modifiers=modifiers)
+
+        video = media and editing.get('playback', False)
         menus = [
             dict(title='File', items=[
-                item('Show Library', 'library', ui.activate, enabled=ready, key='l'),
+                navigate('Back', 'back', '['),
+                navigate('Forward', 'forward', ']'),
+                navigate('Home', 'home', 'h', ['command', 'shift']), {},
+                item('Stop and Show Library' if video else 'Show Library',
+                     'stop-to-library' if video else 'library',
+                     pm.stop_to_browser if video else ui.activate,
+                     enabled=ready, key='l', playback=video),
                 item('Manage Servers…', 'servers', lambda: ui._open_settings('servers'), enabled=ready),
                 item('Close Window', 'close', close_window, enabled=ready, key='w')]),
             dict(title='Edit', items=[edit('Undo', 'z', 'UNDO', 'undo'),
                                       edit('Redo', 'Z', 'REDO', 'redo', ['command', 'shift']), {},
                                       edit('Cut', 'x', 'CUT', 'selection'), edit('Copy', 'c', 'CTRLC', 'selection'),
-                                      edit('Paste', 'v', 'PASTE'), edit('Select All', 'a', 'CTRLA')]),
+                                      edit('Paste', 'v', 'PASTE'), edit('Select All', 'a', 'CTRLA'), {},
+                                      navigate('Find in Library…', 'search', 'f')]),
             dict(title='Playback', items=[
                 item('Play' if not media or pm.is_paused() else 'Pause', 'pause', pm.toggle_pause,
                      enabled=media, key='p', playback=True),
@@ -98,9 +111,9 @@ class NativeMenus:
                 item('Next Chapter', 'chapter-next', lambda: pm.chapter_seek(1), enabled=media, playback=True)]),
             dict(title='Audio', items=[
                 item('Increase Volume', 'volume-up', lambda: pm.set_volume(min(MAX_VOLUME, pm.get_volume(True) + 5)),
-                     enabled=media, key='\uf700', playback=True),
+                     enabled=media and not editing.get('focused'), key='\uf700', playback=True),
                 item('Decrease Volume', 'volume-down', lambda: pm.set_volume(max(0, pm.get_volume(True) - 5)),
-                     enabled=media, key='\uf701', playback=True),
+                     enabled=media and not editing.get('focused'), key='\uf701', playback=True),
                 item('Mute', 'mute', lambda: pm.set_mute(not engine.mute), enabled=media,
                      checked=engine.mute if engine else False, playback=True),
                 dict(title='Volume', items=[
@@ -126,8 +139,8 @@ class NativeMenus:
                 choice('Playback Profile', state.get('profiles', {}).get('options', []), 'set-profile'),
                 item('Playback Information', 'stats', pm.toggle_stats, enabled=media, key='i', playback=True)]),
             dict(title='Window', items=[
-                item('Minimize', 'minimize', lambda: setattr(engine, 'window_minimized', True), enabled=ready, key='m'),
-                item('Zoom', 'zoom', lambda: engine.command('set_property', 'user-data/jellyfin-window-action', {'action': 'zoom', 'request': str(time.monotonic_ns())}), enabled=ready),
+                item('Minimize', 'minimize', lambda: setattr(engine, 'window_minimized', True), enabled=ready and not engine.fullscreen, key='m'),
+                item('Zoom', 'zoom', lambda: engine.command('set_property', 'user-data/jellyfin-window-action', {'action': 'zoom', 'request': str(time.monotonic_ns())}), enabled=ready and not engine.fullscreen),
                 item('Bring All to Front', 'front', ui.on_second_launch, enabled=ready),
                 item('Show Player', 'show', ui.on_second_launch, enabled=ready)]),
             dict(title='Help', items=[

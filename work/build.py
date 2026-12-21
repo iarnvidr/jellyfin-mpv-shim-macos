@@ -5,7 +5,12 @@ ROOT=Path(__file__).resolve().parent.parent; WORK=ROOT/'work'; OUT=ROOT/'outputs
 NAME='Jellyfin Player'; VERSION=(ROOT/'VERSION').read_text().strip()
 LOCK=dict(line.split('=',1) for line in (WORK/'native-dependencies.lock').read_text().splitlines() if line and not line.startswith('#'))
 def digest(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-def command(*a): subprocess.run(a,check=True,env={**os.environ,'PATH':'/usr/bin:/bin:/usr/sbin:/sbin'})
+def command(*a):
+ # Newer SDKs default to the build machine's OS. Pin both compilers so
+ # the host, helpers and injected library agree with the bundle minimum.
+ if Path(a[0]).name in ('swiftc','clang'):
+  a = (a[0], '-target', 'arm64-apple-macosx' + MINIMUM_MACOS, *a[1:])
+ subprocess.run(a,check=True,env={**os.environ,'PATH':'/usr/bin:/bin:/usr/sbin:/sbin'})
 def stage(name): print(f'BUILD_STAGE {name}',flush=True)
 def apple(tool):
  p=Path('/usr/bin')/tool
@@ -63,6 +68,8 @@ player_info_path=mpv_dest/'Contents/Info.plist'
 with player_info_path.open('rb') as f: player_info=plistlib.load(f)
 player_info.update(CFBundleName='Jellyfin Player',CFBundleDisplayName='Jellyfin Player',CFBundleIdentifier='org.jellyfin.mpvshim.player',CFBundleExecutable='mpv',CFBundleIconFile='jellyfin.icns',CFBundleShortVersionString=VERSION,CFBundleVersion=VERSION)
 player_info.pop('CFBundleIconName',None)
+# Only the host should register in the Dock, even before mpv finishes launching.
+player_info['LSUIElement'] = True
 for key in ('CFBundleDocumentTypes','CFBundleURLTypes','UTImportedTypeDeclarations'): player_info.pop(key,None)
 with player_info_path.open('wb') as f: plistlib.dump(player_info,f)
 shutil.copy2(WORK/'source/jellyfin.icns',mpv_dest/'Contents/Resources/jellyfin.icns')

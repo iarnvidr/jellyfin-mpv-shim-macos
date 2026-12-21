@@ -133,6 +133,27 @@ local function verify()
     state.active = true
     timers[1]()
     assert(properties['user-data/jellyfin-accessibility'].browserContextEnabled, 'Browser context actions did not recover after playback')
+    local navigate = callbacks['jellyfin-navigate']
+    state.focus = nil
+    node('nav-search', 'textbox', {text='query'})
+    node('nav-forward', 'button', {click=true})
+    node('nav-back', 'button', {dis=true})
+    timers[1]()
+    local nav = properties['user-data/jellyfin-native-edit']
+    assert(nav.forward and nav.search and not nav.back)
+    navigate('forward')
+    assert(events[#events].id == 'nav-forward')
+    count = #events
+    navigate('back')
+    state.modal = {}
+    navigate('forward')
+    state.modal = nil
+    state.phud.mode = true
+    navigate('forward')
+    state.phud.mode = false
+    assert(#events == count)
+    navigate('search')
+    assert(state.focus == 'nav-search' and events[#events].operation == 'CTRLA')
     print('Renderer: editing, protected fields, guarded actions, gear menu opening/selection and control recovery passed')
 end
 local ok, error = pcall(verify)

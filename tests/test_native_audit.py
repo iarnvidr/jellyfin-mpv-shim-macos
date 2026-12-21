@@ -33,7 +33,8 @@ class NativeAuditParsing(unittest.TestCase):
         commands = [b for b in blocks if 'cmd LC_' in b]
         self.assertTrue(any('cmd LC_LOAD_DYLIB' in b for b in commands))
         self.assertTrue(any('cmd LC_ID_DYLIB' in b for b in commands))
-        self.assertEqual(native_audit.rpaths_from_load_commands(output, '/tmp/App/Contents/Frameworks/x'), ['/tmp/App/Contents/Frameworks'])
+        self.assertEqual(native_audit.rpaths_from_load_commands(output, '/tmp/App/Contents/Frameworks/x'),
+                         [str(Path('/tmp/App/Contents/Frameworks').resolve())])
         self.assertTrue(native_audit.resolve_rpath_dependency('@rpath/Other Framework.framework/Versions/A/Other Framework', ['@loader_path/../Frameworks']))
 
     def test_rpath_resolution_uses_inherited_loader_runpaths_and_rejects_missing(self):

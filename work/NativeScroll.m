@@ -39,7 +39,57 @@ static NSEvent *browserControlClick(NSEvent *event) {
     return context;
 }
 
-static char restoreFrameKey;
+static char restoreFrameKey, fullscreenFrameKey, insetKey;
+static __weak NSWindow *playerWindow;
+
+// mpv draws into a full-size content view. AppKit knows how much of it
+// the title bar actually covers, including on a different Retina display.
+static void publishInset(NSWindow *window, BOOL force) {
+    if (!ioQueue || !window.contentView || window != playerWindow) return;
+    NSView *view = window.contentView;
+    NSRect content = [view convertRect:view.bounds toView:nil];
+    CGFloat top = MAX(0, NSMaxY(content) - NSMaxY(window.contentLayoutRect));
+    if (window.styleMask & NSWindowStyleMaskFullScreen) {
+        // The auto-hiding toolbar must not bump the video HUD up and down.
+        top = view.safeAreaInsets.top;
+    }
+    NSNumber *pixels = @(round(top * window.backingScaleFactor));
+    if (!force && [pixels isEqual:objc_getAssociatedObject(window, &insetKey)]) return;
+    objc_setAssociatedObject(window, &insetKey, pixels, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    dispatch_async(ioQueue, ^{
+        writeCommand(@[@"set_property", @"user-data/jellyfin-title-inset", pixels]);
+    });
+}
+
+static NSRect fitFrame(NSRect frame, NSRect bounds) {
+    frame.size.width = MIN(frame.size.width, bounds.size.width);
+    frame.size.height = MIN(frame.size.height, bounds.size.height);
+    frame.origin.x = MAX(NSMinX(bounds), MIN(frame.origin.x, NSMaxX(bounds)-frame.size.width));
+    frame.origin.y = MAX(NSMinY(bounds), MIN(frame.origin.y, NSMaxY(bounds)-frame.size.height));
+    return frame;
+}
+
+static void attachPlayerWindow(NSWindow *window) {
+    playerWindow = window;
+    // A small video can start below mpv's own resize threshold. Restoring
+    // that frame later silently fails and leaves the window filled.
+    NSScreen *screen = window.screen ?: NSScreen.mainScreen;
+    if (screen && !(window.styleMask & NSWindowStyleMaskFullScreen)) {
+        NSRect bounds = screen.visibleFrame;
+        NSSize minimum = NSMakeSize(MIN(bounds.size.width, MAX(480, window.minSize.width)),
+                                    MIN(bounds.size.height, MAX(300, window.minSize.height)));
+        NSRect frame = window.frame;
+        window.minSize = minimum;
+        if (frame.size.width < minimum.width || frame.size.height < minimum.height) {
+            frame = NSInsetRect(frame, MIN(0, frame.size.width - minimum.width) / 2,
+                                MIN(0, frame.size.height - minimum.height) / 2);
+            [window setFrame:fitFrame(frame, bounds) display:YES];
+        }
+    }
+    // contentLayoutRect can still describe the undecorated surface during
+    // window creation. Measure again once AppKit finishes the layout pass.
+    dispatch_async(dispatch_get_main_queue(), ^{ publishInset(window, YES); });
+}
 static BOOL sameFrame(NSRect a, NSRect b) {
     return fabs(a.origin.x-b.origin.x) < 2 && fabs(a.origin.y-b.origin.y) < 2 &&
            fabs(a.size.width-b.size.width) < 2 && fabs(a.size.height-b.size.height) < 2;
@@ -51,8 +101,11 @@ static void fillPlayerWindow(NSWindow *window) {
     if (!screen) return;
     NSRect available = screen.visibleFrame;
     NSValue *restore = objc_getAssociatedObject(window, &restoreFrameKey);
-    if (restore && sameFrame(window.frame, available)) {
-        [window setFrame:restore.rectValue display:YES];
+    if (sameFrame(window.frame, available)) {
+        // The app may have launched already filled, with no restore frame.
+        NSRect target = restore ? restore.rectValue :
+            NSInsetRect(available, available.size.width * .1, available.size.height * .1);
+        [window setFrame:fitFrame(target, available) display:YES];
         objc_setAssociatedObject(window, &restoreFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else {
         objc_setAssociatedObject(window, &restoreFrameKey, [NSValue valueWithRect:window.frame], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -211,7 +264,8 @@ static NSData *iconPixels(NSImage *image) {
 
 static void applyPlayerBranding(void) {
     suppressEngineNowPlaying();
-    if ([NSProcessInfo.processInfo.environment[@"JELLYFIN_PLAYER_HOSTED"] isEqualToString:@"1"]) {
+    if (NSApp.activationPolicy != NSApplicationActivationPolicyAccessory &&
+        [NSProcessInfo.processInfo.environment[@"JELLYFIN_PLAYER_HOSTED"] isEqualToString:@"1"]) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     }
     NSBundle *bundle = NSBundle.mainBundle;
@@ -221,7 +275,8 @@ static void applyPlayerBranding(void) {
     if (icon) NSApp.applicationIconImage = icon;
     for (NSWindow *window in NSApp.windows) {
         if ([window.title isEqualToString:@"mpv"]) window.title = @"Jellyfin Player";
-        if (window.canBecomeMainWindow) {
+        if (window.canBecomeMainWindow && ![window isKindOfClass:NSPanel.class]) {
+            attachPlayerWindow(window);
             if (!windowControls) windowControls = [JellyfinWindowControls new];
             NSButton *close = [window standardWindowButton:NSWindowCloseButton];
             close.target = windowControls;
@@ -329,10 +384,10 @@ static void connectSocket(void) {
                     if ([action isEqualToString:@"hide"]) [NSApp hide:nil];
                     if ([action isEqualToString:@"close"]) {
                         notifyAppHost(SIGWINCH);
-                        for (NSWindow *window in NSApp.windows) if (window.canBecomeMainWindow) [window orderOut:nil];
+                        [playerWindow orderOut:nil];
                     }
                     if ([action isEqualToString:@"zoom"]) {
-                        NSWindow *window = NSApp.mainWindow;
+                        NSWindow *window = playerWindow;
                         NSRect before = window.frame;
                         fillPlayerWindow(window);
                         NSRect frame = window.frame, available = window.screen.visibleFrame;
@@ -344,7 +399,7 @@ static void connectSocket(void) {
                     if ([action isEqualToString:@"show"]) {
                         [NSApp unhide:nil];
                         [NSApp activateIgnoringOtherApps:YES];
-                        NSWindow *window = NSApp.mainWindow;
+                        NSWindow *window = playerWindow;
                         if (!window) {
                             for (NSWindow *candidate in NSApp.windows) {
                                 if (candidate.canBecomeMainWindow) { window = candidate; break; }
@@ -386,12 +441,45 @@ __attribute__((constructor)) static void installNativeScrolling(void) {
     @autoreleasepool {
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { notifyAppHost(SIGUSR1); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidUnhideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { notifyAppHost(SIGUSR2); }];
-        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidDeminiaturizeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { notifyAppHost(SIGUSR2); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillMiniaturizeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            if (note.object == playerWindow) notifyAppHost(SIGWINCH);
+        }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidDeminiaturizeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            if (note.object == playerWindow) notifyAppHost(SIGUSR2);
+        }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillEnterFullScreenNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            NSWindow *window = note.object;
+            if (window != playerWindow) return;
+            // Zoom and full screen are independent. If the user goes full
+            // screen from a filled window, the earlier Zoom must still undo.
+            objc_setAssociatedObject(window, &fullscreenFrameKey, [NSValue valueWithRect:window.frame], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidExitFullScreenNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            NSWindow *window = note.object;
+            NSValue *saved = objc_getAssociatedObject(window, &fullscreenFrameKey);
+            if (!saved) return;
+            objc_setAssociatedObject(window, &fullscreenFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            // Let mpv finish its delegate callback before checking the result.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (window != playerWindow || !window.screen || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+                NSRect target = fitFrame(saved.rectValue, window.screen.visibleFrame);
+                if (!sameFrame(window.frame, target)) [window setFrame:target display:YES];
+                publishInset(window, NO);
+            });
+        }];
+        for (NSString *name in @[NSWindowDidResizeNotification, NSWindowDidChangeScreenNotification,
+                                 NSWindowDidChangeBackingPropertiesNotification, NSWindowDidEnterFullScreenNotification,
+                                 NSWindowDidExitFullScreenNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                if (note.object == playerWindow) publishInset(playerWindow, NO);
+            }];
+        }
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { applyPlayerBranding(); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { applyPlayerBranding(); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             NSWindow *window = note.object;
-            if (![window isKindOfClass:NSWindow.class] || !window.canBecomeMainWindow) return;
+            if (![window isKindOfClass:NSWindow.class] || !window.canBecomeMainWindow || [window isKindOfClass:NSPanel.class]) return;
+            attachPlayerWindow(window);
             if ([window.title isEqualToString:@"mpv"]) window.title = @"Jellyfin Player";
             if (!windowControls) windowControls = [JellyfinWindowControls new];
             NSButton *close = [window standardWindowButton:NSWindowCloseButton];
