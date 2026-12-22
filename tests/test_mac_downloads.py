@@ -214,6 +214,13 @@ class OfflineTests(unittest.TestCase):
             return layout(self.ui._settings_downloads(self.ui.route, (width, 600)), width, 600)[1]
         for width in (320, 480, 800):
             self.assertIn('offline-check-b', screen(width))
+        self.assertNotIn('offline-limit', screen())
+        screen()['offline-storage']['click']()
+        screen()['offline-limit']['select'](3, '5 GB')
+        self.assertEqual(self.d.limit, 5)
+        with patch('mac_settings.open_settings') as settings:
+            screen()['offline-folder']['click']()
+            settings.assert_called_once_with('downloads')
         screen()['offline-pause']['click']()
         self.assertTrue(self.d.paused)
         screen()['offline-view']['select'](3, 'Watched')

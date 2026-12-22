@@ -10,22 +10,33 @@ _relocation_lock = threading.Lock()
 _relocation = None
 
 
-def open_settings():
+_destination = None
+_categories = {
+    'general': 'General', 'browse': 'Library', 'downloads': 'Downloads',
+    'playback': 'Playback', 'audio': 'Audio', 'subtitles': 'Subtitles',
+    'video': 'Video', 'advanced': 'Advanced',
+}
+
+
+def open_settings(destination=None):
+    global _destination
     pid = int(os.environ.get('JELLYFIN_PLAYER_HOST_PID', '0'))
     if pid > 1:
+        _destination = destination
         os.kill(pid, signal.SIGURG)
 
 
 def snapshot(browser):
     cfg = browser._config()
     values, schema = cfg.get_settings(), cfg.settings_schema()
-    tabs = []
+    sections = {key: [] for key in _categories}
     for tab in cfg.FORM_TABS:
-        groups = []
         for title, keys in cfg.sections(tab):
             fields = []
             for key in keys:
-                if key not in schema or key in {'check_updates', 'notify_updates'}:
+                # The host owns Sparkle and forces these startup options.
+                if key not in schema or key in {'check_updates', 'notify_updates', 'close_to_tray',
+                                                'allow_background', 'start_minimized'}:
                     continue
                 options = cfg.LABELED_ENUMS.get(key)
                 if not options and callable(getattr(browser, '_dynamic_enum', None)):
@@ -40,20 +51,48 @@ def snapshot(browser):
                                    value=values.get(key), nullable=cfg.is_nullable(key),
                                    options=options or [], restart=key in cfg.RESTART_REQUIRED,
                                    note=cfg.NOTES.get(key, ''),
+                                   aliases=getattr(cfg, 'SEARCH_ALIASES', {}).get(key, ''),
                                    enabled=not (key == 'fullscreen' and values.get('browser_fullscreen'))))
             if fields:
-                groups.append(dict(title=title, fields=fields))
-        tabs.append(dict(id=tab, title=tab.title(), groups=groups))
+                # Group names are translated. Route by stable schema keys.
+                category = tab
+                if title in getattr(cfg, 'ADVANCED_GROUPS', ()):
+                    category = 'advanced'
+                elif tab == 'browse' and 'sync_path' in keys:
+                    groups = {'Storage': [], 'Automatic downloads': [], 'Cleanup': []}
+                    for field in fields:
+                        key = field['key']
+                        if key in ('sync_path', 'prefer_downloaded'):
+                            groups['Storage'].append(field)
+                        elif key in ('auto_download_delete_watched', 'auto_download_keep_watched_hours',
+                                    'auto_download_keep_days'):
+                            groups['Cleanup'].append(field)
+                        else:
+                            groups['Automatic downloads'].append(field)
+                    sections['downloads'].extend(dict(title=name, fields=rows)
+                                                 for name, rows in groups.items() if rows)
+                    continue
+                elif tab == 'playback':
+                    if 'audio_device' in keys:
+                        category = 'audio'
+                    elif 'subtitle_size' in keys:
+                        category = 'subtitles'
+                    elif 'deband' in keys or 'allow_transcode_to_h265' in keys:
+                        category = 'video'
+                sections.setdefault(category, []).append(dict(title=title, fields=fields))
+    tabs = [dict(id=key, title=_categories.get(key, key.title()), groups=groups)
+            for key, groups in sections.items() if groups]
     return dict(ok=True, tabs=tabs)
 
 
 def request(command, browser, player):
-    global _relocation
+    global _relocation, _destination
     if command == 'settings-relocation-state':
         with _relocation_lock:
             return dict(_relocation or {'ok': False, 'error': 'No download move is running.'})
     if command == 'settings-state':
-        return snapshot(browser)
+        destination, _destination = _destination, None
+        return dict(snapshot(browser), destination=destination)
     try:
         payload = json.loads(command.removeprefix('settings-set:'))
         key, value = payload['key'], payload['value']
@@ -87,7 +126,12 @@ def request(command, browser, player):
         else:
             if field['kind'] == 'bool' and not isinstance(value, bool):
                 raise ValueError('Choose an enabled or disabled value.')
-            value = cfg.coerce(field['kind'], value)
+            try:
+                value = cfg.coerce(field['kind'], value)
+            except (TypeError, ValueError):
+                if field['kind'] in ('int', 'float'):
+                    raise ValueError('Enter a whole number.' if field['kind'] == 'int' else 'Enter a number.')
+                raise
             if isinstance(value, float) and not math.isfinite(value):
                 raise ValueError('Enter a finite number.')
         if field['options'] and value not in [option[1] for option in field['options']]:

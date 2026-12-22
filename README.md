@@ -12,6 +12,8 @@ Jellyfin Player uses the Dock and Command-Tab. If another installed version hold
 
 Use the native macOS menu bar for playback, audio tracks, subtitles, video options, and window controls. **Jellyfin Player → Settings…** (Command-comma) opens settings, and **Check for Updates…** opens Sparkle.
 
+In Settings, press **⌘F** to search across categories by label, option or keyword. Clear the search to return to where you were. Use **File → Customize Home Screen** to change the library layout.
+
 Use the two arrows in the library toolbar to go back (⌘[) or forward (⌘]). Control-click an enabled arrow to jump through history. ⇧⌘H opens Home and ⌘F selects the library search box. In a narrow window, search and the server and profile pickers move to a second row. During video playback, ⌘L stops the video and returns to the library. Use **Window → Show Player** to bring playback forward without stopping it.
 
 macOS Now Playing and system media commands belong to the Jellyfin Player Dock app, with Jellyfin artwork and the current media title, position, duration and playback state.
@@ -32,7 +34,7 @@ Choose Download on a title. A series starts with nothing selected. Filter by sea
 
 Open **File → Downloads** (⌘D) from the library. Pause and resume the queue, retry failures, search or sort by size. Select items to remove and review the total before confirming. Watched includes playback by any profile on this Mac. The By show view keeps the grouped controls for series and seasons.
 
-The storage limit applies when a media transfer starts or resumes, including automatic downloads. Lowering it keeps existing files and lets the current transfer finish. Estimates reserve space for queued items with known sizes. Under a limit, an unknown transfer length pauses the queue. Artwork and other supporting files also need disk space. Choose **Settings → Browse → Downloads** to move the download folder or change automatic download and cleanup rules.
+Expand **Storage** in Downloads to adjust the limit. It applies when a media transfer starts or resumes, including automatic downloads. Lowering it keeps existing files and lets the current transfer finish. Estimates reserve space for queued items with known sizes. Under a limit, an unknown transfer length pauses the queue. Artwork and other supporting files also need disk space. Choose **Settings → Downloads** to move the download folder or change automatic download and cleanup rules.
 
 ## Build and checks (maintainers)
 

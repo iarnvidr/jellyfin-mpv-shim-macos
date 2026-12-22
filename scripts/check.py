@@ -14,4 +14,17 @@ release_notes.bullets((ROOT / 'VERSION').read_text().strip())
 import jellyfin_mpv_shim
 
 local_compat.verify(Path(jellyfin_mpv_shim.__file__).parent)
+if sys.platform == 'darwin':
+    import json
+    import subprocess
+    import tempfile
+    from types import SimpleNamespace
+    from jellyfin_mpv_shim.mpvtk_browser import config
+    import mac_settings
+    with tempfile.TemporaryDirectory() as directory:
+        binary = Path(directory) / 'verify-settings'
+        subprocess.run(['xcrun', 'swiftc', ROOT / 'work/NativeSettings.swift',
+                        ROOT / 'tests/native/VerifySettingsLayout.swift', '-o', binary], check=True)
+        data = mac_settings.snapshot(SimpleNamespace(_config=lambda: config))
+        subprocess.run([binary], input=json.dumps(data), text=True, check=True, timeout=60)
 print('Python syntax and pinned upstream integration contract passed.')
