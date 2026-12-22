@@ -1,5 +1,14 @@
 # Changes
 
+## 0.2.15
+
+- Choose individual episodes, a season or unwatched episodes before downloading. Check the estimated size and space available on this Mac.
+- Pick a movie or episode version when Jellyfin provides multiple files. For a batch, choose the smallest or largest available version per episode.
+- Open File → Downloads (⌘D) in the library to pause or resume the queue, cancel transfers and retry failed downloads.
+- Search saved copies, sort by size and filter watched items. Review the total before removing selected files from this Mac. The originals stay on the server.
+- Set a storage limit for new manual and automatic transfers. Existing downloads stay in place when you lower the limit.
+- GitHub releases and the Mac updater now show the same changelog for each new version.
+
 ## 0.2.14
 
 - The player stays minimized until you reopen it. The video window now starts as a helper so Jellyfin has a single Dock icon.

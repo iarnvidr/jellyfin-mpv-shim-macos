@@ -312,6 +312,9 @@ def apply(resources, package):
     from jellyfin_mpv_shim.mpvtk_browser import window_chrome
     install_navigation(window_chrome)
     from jellyfin_mpv_shim.mpvtk_browser.app import MpvtkBrowser
+    from jellyfin_mpv_shim.sync.manager import syncManager
+    from mac_download_ui import install as install_downloads
+    install_downloads(MpvtkBrowser, syncManager)
     from jellyfin_mpv_shim.mpvtk_browser.settings import SettingsMixin
     original_settings = SettingsMixin.open_settings
     def open_settings(self, tab='general'):
