@@ -28,6 +28,8 @@ The app keeps Sparkle running to check automatically while Jellyfin Player is op
 
 ## Build and checks (maintainers)
 
+For each release, add one `## X.Y.Z` section to `CHANGELOG.md` with plain-text bullets beginning with `- `. Run `python3 scripts/release_notes.py vX.Y.Z` to preview the GitHub notes. The release workflow publishes that section on GitHub and includes the same changes directly in the Sparkle update window. A missing, empty or duplicate entry fails the build checks.
+
 For Linux development, open this repository in its `.devcontainer` configuration. It installs the pinned Python/uv environment; run `/tmp/jellyfin-venv/bin/python -m unittest discover -s tests -q` and `/tmp/jellyfin-venv/bin/python scripts/check.py`. Native AppKit compilation and packaged app checks run on the macOS GitHub Actions runner.
 
 Build on Apple Silicon macOS 15.7.9 or later with Xcode command-line tools and the repository's pinned uv/Python toolchain. No Homebrew or other package manager is used or required at any stage. From the repository root:

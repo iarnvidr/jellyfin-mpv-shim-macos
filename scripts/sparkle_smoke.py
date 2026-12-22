@@ -22,6 +22,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'work'))
 import release
+import release_notes
 from bundle_signing import sign_bundle, verify_bundle
 from macos_smoke import PROBE_SOURCE, visible_descendant, wait_for_browser
 
@@ -176,7 +177,8 @@ def main():
                         'length': new_archive.stat().st_size, 'minimum_os': target_info['LSMinimumSystemVersion'],
                         'asset_url': release.ASSET_ROOT + f'v{args.to_version}/' + new_archive.name,
                         'feed_url': release.FEED_URL,
-                        'release_notes': f'<a href="https://github.com/iarnvidr/jellyfin-mpv-shim-macos/releases/tag/v{args.to_version}">View release notes</a>'}
+                        'release_notes': ('Historical installation fixture' if args.fixture_feed
+                                          else release_notes.sparkle(args.to_version))}
             candidate = installation_appcast(existing, metadata, args.fixture_feed)
             (feed / 'appcast.xml').write_bytes(candidate)
             (evidence / 'candidate-appcast.xml').write_bytes(candidate)

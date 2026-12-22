@@ -2,9 +2,11 @@
 
 ## 0.2.14
 
-- Keep the Dock host from reopening a minimized player. Start the video window as an accessory and use AppKit's actual title bar height across display changes.
-- Restore the previous window when leaving full screen. Keep small videos large enough to restore after Zoom and disable Minimize and Zoom in full screen.
-- Add visible Back and Forward controls, library shortcuts and a second toolbar row for narrow windows. Label playback actions and keep navigation out of dialogs and text editing shortcuts.
+- The player stays minimized until you reopen it. The video window now starts as a helper so Jellyfin has a single Dock icon.
+- Leaving full screen restores the previous window size and position. Zoom can restore even a small video, and the controls follow the title bar when you change displays.
+- Use the library arrows or ⌘[ and ⌘] to go back and forward. Control-click an enabled arrow to jump through your history.
+- Press ⇧⌘H for Home, ⌘F to search the library, or ⌘L during video playback to stop and return to the library.
+- In narrow windows, search and the server and profile pickers move to a second row. Playback buttons have clearer labels, and shortcuts respect dialogs and text fields.
 
 ## 0.2.13
 

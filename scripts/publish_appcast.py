@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import release
+import release_notes
 
 
 def qualified_appcast(directory, current_feed, current_commit, version):
@@ -58,6 +59,8 @@ def main():
     args = parser.parse_args()
     candidate, metadata = qualified_appcast(args.evidence, args.current_feed.read_bytes(),
                                            args.current_commit, release.version())
+    if metadata.get('release_notes') != release_notes.sparkle(release.version()):
+        raise ValueError('The qualified update must contain the matching changelog entry')
     release.public_asset(metadata['asset_url'], metadata['length'])
     args.output.write_bytes(candidate)
 
