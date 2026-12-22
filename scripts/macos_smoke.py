@@ -235,7 +235,10 @@ def verify_native_settings_and_accessibility(host_pid, owner_pid, evidence):
     while time.monotonic() < deadline:
         try:
             settings = json.loads((evidence / 'native-menus/settings.json').read_text())
-            if settings.get('native') and settings.get('visible') and settings.get('tabs') == ['General', 'Browse', 'Playback', 'Updates'] and settings.get('fields', 0) > 0:
+            categories = ['General', 'Library', 'Downloads', 'Playback', 'Audio', 'Subtitles', 'Video', 'Advanced', 'Updates']
+            if (settings.get('native') and settings.get('visible') and settings.get('tabs') == categories
+                    and settings.get('search') and settings.get('categories') == len(categories)
+                    and settings.get('fields', 0) > 0):
                 if {'check_updates', 'notify_updates'} & set(settings.get('fieldKeys', [])):
                     raise RuntimeError('native Settings still exposes the retired upstream update controls')
                 if not settings.get('updater', {}).get('ok') or not isinstance(settings['updater'].get('checks'), bool):

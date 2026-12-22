@@ -38,6 +38,22 @@ class NativeSettingsTests(unittest.TestCase):
         self.assertEqual(fields[-1]['kind'], 'directory')
         self.assertNotIn('token', json.dumps(model))
 
+    def test_categories_and_search_preserve_schema_and_skip_host_overrides(self):
+        from jellyfin_mpv_shim.mpvtk_browser import config
+        self.browser._config.return_value = config
+        self.browser._dynamic_enum.return_value = None
+        tabs = mac_settings.snapshot(self.browser)['tabs']
+        categories = {tab['id']: [field['key'] for group in tab['groups'] for field in group['fields']]
+                      for tab in tabs}
+        self.assertIn('subtitle_size', categories['subtitles'])
+        self.assertIn('sync_path', categories['downloads'])
+        self.assertIn('audio_device', categories['audio'])
+        self.assertIn('transcode_4k', categories['video'])
+        all_keys = sum(categories.values(), [])
+        self.assertEqual(len(set(all_keys)), len(all_keys))
+        self.assertFalse({'allow_background', 'start_minimized', 'close_to_tray'} & set(all_keys))
+        self.assertTrue(any(f['aliases'] for t in tabs for g in t['groups'] for f in g['fields']))
+
     def test_saves_use_existing_side_effect_handler_and_coercion(self):
         self.assertEqual(self.save('speed', '1.25'), {'ok': True, 'restart': True})
         self.browser._set_setting.assert_called_once_with('speed', 1.25)

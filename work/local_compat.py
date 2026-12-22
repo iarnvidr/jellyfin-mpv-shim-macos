@@ -30,7 +30,7 @@ def patch_title_header(element):
 
 
 def chrome_height(width):
-    return 120 if width < 740 else 60
+    return 120 if width < 880 else 60
 
 
 def install_navigation(chrome):
@@ -60,6 +60,11 @@ def install_navigation(chrome):
             arrow('back', 'left', 'Back (⌘[)', browser.go_back, browser._nav.can_go_back),
             arrow('forward', 'right', 'Forward (⌘])', browser.go_forward, browser._nav.can_go_forward),
         ]
+        settings_index = next((i for i, control in enumerate(items) if control.id == 'nav-settings'), len(items))
+        items.insert(settings_index, chrome.Button(
+            '' if compact else 'Downloads', id='nav-downloads', icon='file_download',
+            tip='Downloads (⌘D)', on_click=lambda: browser.open_settings('downloads'),
+            **chrome.theme.chrome_button_style()))
         for control in items:
             if compact and isinstance(control, chrome.Button) and control.id and control.id.startswith('nav-'):
                 control.w = control.h = 44
@@ -76,6 +81,11 @@ def install_navigation(chrome):
         result = original_chrome(browser, width)
         row = result.children[-1] if isinstance(result, chrome.Stack) else result
         if chrome_height(width) == 60:
+            if width < 1040:
+                row.gap = 6
+                for control in row.children:
+                    if control.id in ('nav-server', 'nav-user'):
+                        control.max_w = min(180, (width - 610) // 2)
             return result
         # Keep search usable with both the server and profile pickers visible.
         # Preserve the same widget instances, IDs and handlers across sizes.
@@ -86,6 +96,9 @@ def install_navigation(chrome):
         row.pad = (8, 8)
         if width < 440:
             row.children = [c for c in row.children if c.id]  # drop title and spacers
+            if width < 350:
+                row.gap = 1
+                row.pad = (2, 8)
             row.justify = 'between'
         for control in second:
             if control.id == 'nav-search':
@@ -320,10 +333,17 @@ def apply(resources, package):
     def open_settings(self, tab='general'):
         if tab in ('general', 'browse', 'playback'):
             from mac_settings import open_settings as native_settings
-            native_settings()
+            native_settings(None if tab == 'general' else tab)
         else:
             original_settings(self, tab)
     SettingsMixin.open_settings = open_settings
+    SettingsMixin.SETTINGS_TABS = ('home', 'servers', 'downloads', 'logs')
+    original_page = SettingsMixin._render_settings
+    def settings_page(self, route, size):
+        if route.get('_tab') == 'downloads':
+            return self._settings_downloads(route, size)
+        return original_page(self, route, size)
+    SettingsMixin._render_settings = settings_page
     from jellyfin_mpv_shim.mpvtk import Box, Column, Row, Text, Button, scaling
     original_build = MpvtkBrowser.build
     def build(self, size):

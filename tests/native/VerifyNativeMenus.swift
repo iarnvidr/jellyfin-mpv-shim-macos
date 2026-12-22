@@ -62,14 +62,15 @@ struct VerifyNativeMenus {
             (view as? NSControl).map { [$0] } ?? view.subviews.flatMap(controls)
         }
         let nativeControls = controls(preferences.window!.contentView!)
-        let checkbox = nativeControls.first { $0.identifier?.rawValue == "enabled" } as! NSButton
+        let checkbox = nativeControls.first { $0.identifier?.rawValue == "enabled" } as! NSSwitch
         let popup = nativeControls.first { $0.identifier?.rawValue == "choice" } as! NSPopUpButton
         let text = nativeControls.first { $0.identifier?.rawValue == "speed" } as! NSTextField
         precondition(popup.titleOfSelectedItem == "B" && text.stringValue == "1.25")
-        checkbox.performClick(nil)
+        checkbox.state = .off
+        checkbox.sendAction(checkbox.action!, to: checkbox.target)
         precondition(requests.last!.hasPrefix("settings-set:"))
-        let tabs = preferences.window!.contentView!.subviews.flatMap { $0.subviews }.first { $0 is NSTabView } as! NSTabView
-        tabs.selectTabViewItem(withIdentifier: "updates")
+        let sidebar = nativeControls.compactMap { $0 as? NSTableView }.first!
+        sidebar.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
         let updateControls = controls(preferences.window!.contentView!)
         let checks = updateControls.first { $0.identifier?.rawValue == "checks" } as! NSButton
         precondition(checks.state == .on)

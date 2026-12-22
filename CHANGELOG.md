@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.16
+
+- Settings has a sidebar with separate categories for Downloads, Audio, Subtitles and Video. Advanced options have their own section.
+- Press ⌘F in Settings to search across categories. Clear the search to return to your previous section and scroll position.
+- Settings rows resize with the window. If a change fails, the previous value returns and a message appears beside the setting.
+- Open Downloads directly from the library toolbar. See saved, queued and failed counts, expand Storage to adjust the limit or choose Download settings to manage the folder and automatic downloads.
+- Choose File → Customize Home Screen to arrange the library home page.
+
 ## 0.2.15
 
 - Choose individual episodes, a season or unwatched episodes before downloading. Check the estimated size and space available on this Mac.

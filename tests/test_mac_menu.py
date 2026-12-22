@@ -90,7 +90,7 @@ class NativeMenuTests(unittest.TestCase):
         browser._nav.forward = []
         with patch.object(chrome, 'chrome_bar', chrome.chrome_bar), patch.object(chrome, 'chrome', chrome.chrome):
             install_navigation(chrome)
-            widths = (320, 375, 640, 740, 1280)
+            widths = (320, 375, 440, 640, 740, 879, 880, 1024, 1280)
             for width in widths:
                 for back in (False, True):
                     browser._nav.can_go_back = back
@@ -104,7 +104,9 @@ class NativeMenuTests(unittest.TestCase):
                         self.assertEqual(byid[name]['w'], 44)
                         if enabled:
                             handlers[name]['click']()
-                    for key in ('nav-home', 'nav-settings', 'nav-search', 'nav-search-go', 'nav-user', 'nav-server'):
+                    handlers['nav-downloads']['click']()
+                    browser.open_settings.assert_called_with('downloads')
+                    for key in ('nav-home', 'nav-settings', 'nav-downloads', 'nav-search', 'nav-search-go', 'nav-user', 'nav-server'):
                         self.assertLessEqual(byid[key]['x'] + byid[key]['w'], width)
                         self.assertGreater(byid[key]['w'], 0)
             self.assertEqual(browser.go_back.call_count, len(widths))

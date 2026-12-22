@@ -295,18 +295,31 @@ def manage(b, route, size, downloads, grouped):
     ], width)]
     if paused:
         rows.append(note(downloads.blocked or 'Queue paused. Resume to continue partial downloads.', wrap=True))
-    rows.append(note(f"{fmt(snap['used'])} on this Mac · {fmt(snap['room'])} available after queued items"
-                     f" · {fmt(snap['free'])} free on disk", wrap=True))
+    saved = sum(r['status'] == 'complete' for r in snap['rows'])
+    queued = sum(r['status'] in ACTIVE for r in snap['rows'])
+    failed = sum(r['status'] == 'error' for r in snap['rows'])
+    summary = f"{saved} saved · {queued} in queue"
+    if failed:
+        summary += f" · {failed} failed"
+    rows.append(note(f"{summary} · {fmt(snap['used'])} on this Mac", wrap=True))
     if limit:
         rows.append(Progress(snap['used'] / (limit * GB), w=None))
+    expanded = state.get('storage', False)
     rows.append(wrap_row([
-        Text('Storage limit', size='small'),
-        dropdown('limit', [f'{n} GB' if n else 'No limit' for n in LIMITS], LIMITS.index(limit),
-                 lambda i: configure(downloads.paused, LIMITS[i]), w=130, tip='Limit new media transfers'),
-        button('folder', 'Folder & automatic downloads…', open_settings,
-               tip='Settings → Browse → Downloads'),
+        button('storage', 'Hide storage' if expanded else 'Storage' + (f' · {limit} GB' if limit else ''),
+               lambda: update(storage=not expanded), tip='Space available and download limit'),
+        button('folder', 'Download settings…', lambda: open_settings('downloads'),
+               tip='Change the folder or automatic downloads'),
     ], width))
-    rows.append(note(f"{snap['path']} · Change in Settings → Browse → Downloads", tip=str(snap['path']), wrap=True))
+    if expanded:
+        rows.append(wrap_row([
+            Text('Storage limit', size='small'),
+            dropdown('limit', [f'{n} GB' if n else 'No limit' for n in LIMITS], LIMITS.index(limit),
+                     lambda i: configure(downloads.paused, LIMITS[i]), w=130, tip='Limit new media transfers'),
+        ], width))
+        rows.append(note(f"{fmt(snap['room'])} available after queued items · {fmt(snap['free'])} free on disk",
+                         wrap=True))
+        rows.append(note(str(snap['path']), tip=str(snap['path']), wrap=True))
 
     view = state.get('view', 0)
     rows.append(wrap_row([
