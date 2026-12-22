@@ -86,6 +86,8 @@ class NativeMenus:
                      'stop-to-library' if video else 'library',
                      pm.stop_to_browser if video else ui.activate,
                      enabled=ready, key='l', playback=video),
+                item('Downloads…', 'downloads', lambda: ui._open_settings('downloads'),
+                     enabled=ready and not video and not getattr(ui._browser, '_locked', False), key='d'),
                 item('Manage Servers…', 'servers', lambda: ui._open_settings('servers'), enabled=ready),
                 item('Close Window', 'close', close_window, enabled=ready, key='w')]),
             dict(title='Edit', items=[edit('Undo', 'z', 'UNDO', 'undo'),

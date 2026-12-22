@@ -70,6 +70,15 @@ class NativeMenuTests(unittest.TestCase):
         self.ui.activate.assert_called_once()
         self.pm.stop_to_browser.assert_called_once()
 
+    def test_downloads_stays_in_library(self):
+        self.engine.command = Mock(return_value={'playback': True})
+        command = self.command('Downloads…')
+        self.assertFalse(self.menu.request(command)['ok'])
+        self.engine.command.return_value = {'playback': False}
+        self.assertTrue(self.menu.request(command)['ok'])
+        self.ui._open_settings.assert_called_once_with('downloads')
+        self.pm.stop_to_browser.assert_not_called()
+
     def test_history_controls_use_real_layout_and_callbacks(self):
         from jellyfin_mpv_shim.mpvtk_browser import window_chrome as chrome
         from jellyfin_mpv_shim.mpvtk.layout import layout

@@ -26,6 +26,14 @@ Sparkle checks the repository's GitHub-hosted appcast and downloads complete app
 
 The app keeps Sparkle running to check automatically while Jellyfin Player is open. Settings → Updates controls Sparkle's saved preferences, shows the installed version and last check, and provides Check for Updates. Automatic checking is enabled by default; automatic downloading and installation is optional.
 
+## Offline movies and episodes
+
+Choose Download on a title. A series starts with nothing selected. Filter by season, then select all, unwatched or individual episodes. Selections in other seasons are retained and counted. A single season starts with unwatched episodes selected. Saved and queued files are skipped. Quality choices use files already on your server. To switch versions, remove the local copy first.
+
+Open **File → Downloads** (⌘D) from the library. Pause and resume the queue, retry failures, search or sort by size. Select items to remove and review the total before confirming. Watched includes playback by any profile on this Mac. The By show view keeps the grouped controls for series and seasons.
+
+The storage limit applies when a media transfer starts or resumes, including automatic downloads. Lowering it keeps existing files and lets the current transfer finish. Estimates reserve space for queued items with known sizes. Under a limit, an unknown transfer length pauses the queue. Artwork and other supporting files also need disk space. Choose **Settings → Browse → Downloads** to move the download folder or change automatic download and cleanup rules.
+
 ## Build and checks (maintainers)
 
 For each release, add one `## X.Y.Z` section to `CHANGELOG.md` with plain-text bullets beginning with `- `. Run `python3 scripts/release_notes.py vX.Y.Z` to preview the GitHub notes. The release workflow publishes that section on GitHub and includes the same changes directly in the Sparkle update window. A missing, empty or duplicate entry fails the build checks.
