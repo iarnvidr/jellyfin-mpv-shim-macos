@@ -44,6 +44,7 @@ jobs:
         run: |
           [[ "$MAPPING_RUN_ID" =~ ^[0-9]+$ ]]
           uv run --locked --no-sync python scripts/release.py validate-tag "$PREVIEW_TAG"
+          python3 scripts/release_notes.py "$PREVIEW_TAG" > "$RUNNER_TEMP/release-notes.md"
           uv run --locked --no-sync python scripts/release_acceptance.py retrieve \
             --root "$GITHUB_WORKSPACE" --mapping-run-id "$MAPPING_RUN_ID" \
             --expected-commit "$TRUSTED_SHA" --target "$GITHUB_WORKSPACE/artifacts"
@@ -83,7 +84,7 @@ jobs:
           else
             gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${PREVIEW_TAG}" -f "sha=${TRUSTED_SHA}"
           fi
-          gh release create "$PREVIEW_TAG" artifacts/* --draft --prerelease --verify-tag --title "Jellyfin Player $(cat VERSION)" --notes 'Apple Silicon macOS preview. Update signature and checksums included. Not Apple notarized.'
+          gh release create "$PREVIEW_TAG" artifacts/* --draft --prerelease --verify-tag --title "Jellyfin Player $(cat VERSION)" --notes-file "$RUNNER_TEMP/release-notes.md"
       - name: Publish preview for installation qualification
         if: inputs.publish
         run: gh release edit "$PREVIEW_TAG" --draft=false

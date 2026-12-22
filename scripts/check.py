@@ -9,6 +9,8 @@ for directory in ('work', 'scripts'):
         ast.parse(path.read_text(), filename=str(path))
 sys.path.insert(0, str(ROOT / 'work'))
 import local_compat
+import release_notes
+release_notes.bullets((ROOT / 'VERSION').read_text().strip())
 import jellyfin_mpv_shim
 
 local_compat.verify(Path(jellyfin_mpv_shim.__file__).parent)
