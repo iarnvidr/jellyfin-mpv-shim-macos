@@ -62,6 +62,15 @@ struct VerifySettingsLayout {
         }
         query("subtitle size")
         if !controls().contains(where: { $0.identifier?.rawValue == "subtitle_size" }) { issues.append("subtitle search") }
+        if !views(scroll.documentView!).compactMap({ $0 as? NSTextField }).contains(where: {
+            $0.stringValue == "%" && $0.frame.width > 0
+        }) { issues.append("missing subtitle unit") }
+        query("kbps")
+        for key in ["local_kbps", "remote_kbps"] {
+            if !controls().contains(where: {
+                $0.identifier?.rawValue == key && $0.frame.width >= 92 && $0.toolTip?.contains("Default") == true
+            }) { issues.append("bitrate units or defaults") }
+        }
         query("sync_path")
         if !controls().contains(where: { $0.identifier?.rawValue == "sync_path" }) { issues.append("folder search") }
         query("unknown setting zzqq")

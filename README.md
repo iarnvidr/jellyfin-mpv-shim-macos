@@ -12,7 +12,7 @@ Jellyfin Player uses the Dock and Command-Tab. If another installed version hold
 
 Use the native macOS menu bar for playback, audio tracks, subtitles, video options, and window controls. **Jellyfin Player → Settings…** (Command-comma) opens settings, and **Check for Updates…** opens Sparkle.
 
-In Settings, press **⌘F** to search across categories by label, option or keyword. Clear the search to return to where you were. Use **File → Customize Home Screen** to change the library layout.
+In Settings, press **⌘F** to search across categories by label, option, unit or keyword. Clear the search to return to where you were. Enter numbers without the displayed unit. For example, a subtitle size of 125 means 125% of the original size, and a remote bitrate of 10000 kbps is 10 Mbps. Use **File → Customize Home Screen** to change the library layout.
 
 Use the two arrows in the library toolbar to go back (⌘[) or forward (⌘]). Control-click an enabled arrow to jump through history. ⇧⌘H opens Home and ⌘F selects the library search box. In a narrow window, search and the server and profile pickers move to a second row. During video playback, ⌘L stops the video and returns to the library. Use **Window → Show Player** to bring playback forward without stopping it.
 
