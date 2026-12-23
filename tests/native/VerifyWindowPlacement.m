@@ -48,6 +48,17 @@ static void checkRelaunch(void) {
     PlacementWindow *next = makeWindow();
     if ([NSProcessInfo.processInfo.environment[@"JELLYFIN_PLAYER_REMEMBER_WINDOW"] boolValue]) {
         assert(NSEqualRects(next.frame, moved));
+        // A second layout can displace an otherwise completely visible window.
+        [next setFrame:NSOffsetRect(moved, 0, 117) display:NO];
+        [center postNotificationName:NSWindowDidMoveNotification object:next];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+        assert(NSEqualRects(next.frame, moved));
+        [center postNotificationName:NSWindowWillMoveNotification object:next];
+        NSRect dragged = NSOffsetRect(moved, 20, 10);
+        [next setFrame:dragged display:NO];
+        [center postNotificationName:NSWindowDidMoveNotification object:next];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.05]];
+        assert(NSEqualRects(next.frame, dragged));
     } else {
         assert(fabs(NSMidX(next.frame) - NSMidX(bounds)) <= 1);
         assert(fabs(NSMidY(next.frame) - NSMidY(bounds)) <= 1);
