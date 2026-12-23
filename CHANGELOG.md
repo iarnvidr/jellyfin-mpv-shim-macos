@@ -1,5 +1,12 @@
 # Changes
 
+## 0.2.17
+
+- Fixed a race during Quit that could reopen the library and leave extra player windows behind. Playback helpers also exit if the app’s core unexpectedly stops.
+- Settings now shows units beside numeric fields, explains defaults and gives examples for common changes like subtitle size, bitrate and download limits.
+- Advanced settings are grouped by task. Search still recognizes the previous names, and options controlled by the Mac app are hidden.
+- Invalid values such as a zero connection check interval now show a clear message and restore the saved value.
+
 ## 0.2.16
 
 - Settings has a sidebar with separate categories for Downloads, Audio, Subtitles and Video. Advanced options have their own section.

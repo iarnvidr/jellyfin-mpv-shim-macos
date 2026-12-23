@@ -50,6 +50,29 @@ def stop_process(process, evidence=None):
             process.wait(timeout=10)
 
 
+def engine_pids(player):
+    snapshot = run(['/bin/ps', '-axo', 'pid=,comm='], timeout=5)
+    snapshot.check_returncode()
+    target = player.resolve()
+    return [int(parts[0]) for line in snapshot.stdout.splitlines()
+            if len(parts := line.split(None, 1)) == 2 and parts[1].endswith('/mpv')
+            and pathlib.Path(parts[1]).resolve() == target]
+
+
+def verify_no_engines(player, result):
+    # Look up the exact executable in this run's extracted bundle. Walking
+    # descendants after exit misses the very processes reparented to launchd.
+    deadline = time.monotonic() + 4
+    while True:
+        pids = engine_pids(player)
+        if not pids:
+            result['tests'].append({'name': 'quit leaves no playback helpers', 'passed': True})
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'Playback helpers remained after quit: {pids}')
+        time.sleep(.1)
+
+
 def retain_logs(evidence):
     copied = []
     logs = TEMP_HOME / 'Library/Logs/Jellyfin MPV Shim' if TEMP_HOME else None
@@ -571,8 +594,11 @@ def main():
         result['tests'].append({'name':'Vulkan uses bundled MoltenVK only','passed':True})
         if options.upgrade_check:
             result['tests'].append(verify_same_app_restore(exe,config,env,state['pid'],probe_bin,proc.pid,evidence))
+        if not engine_pids(player):
+            raise RuntimeError('Could not identify the active playback helper before quit')
         stop_process(proc,evidence)
         if proc.returncode != 0: raise RuntimeError(f'main app did not shut down cleanly on SIGTERM: {proc.returncode}')
+        verify_no_engines(player, result)
         result['tests'].append({'name':'main app handles SIGTERM and exits cleanly','returncode':proc.returncode,'passed':True})
         if options.upgrade_check:
             reopened=subprocess.Popen([str(exe),'--config',str(config)],env=env,stdout=log,stderr=subprocess.STDOUT)
@@ -587,6 +613,7 @@ def main():
             finally:
                 stop_process(reopened,evidence)
             if reopened.returncode!=0: raise RuntimeError(f'reopened app did not exit cleanly: {reopened.returncode}')
+            verify_no_engines(player, result)
             result['tests'].append({'name':'quit and reopen with the same settings produces a native window','passed':True})
             result['tests'].extend(verify_legacy_conflict(root,moved,env,base,probe_bin,evidence))
     finally:

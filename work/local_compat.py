@@ -192,7 +192,9 @@ def apply(resources, package):
     import mac_update
     import os
     import subprocess
-    from jellyfin_mpv_shim import mpv_options
+    from jellyfin_mpv_shim import mpv_options, exit_watchdog
+    from player_runtime import EngineLifetime
+    lifetime = EngineLifetime()
     # Change the visible player title without changing upstream profile paths
     # or its client identity on existing Jellyfin servers.
     mpv_options.USER_APP_NAME = 'Jellyfin Player'
@@ -211,7 +213,7 @@ def apply(resources, package):
                 # promotes itself to regular and competes with the Dock host.
                 args.append('--macos-app-activation-policy=accessory')
             keywords.update(stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            original_popen(self, args, *positional, **keywords)
+            lifetime.spawn(self, lambda: original_popen(self, args, *positional, **keywords))
             startup.record_engine(self)
             return
         original_popen(self, args, *positional, **keywords)
@@ -297,8 +299,11 @@ def apply(resources, package):
     renderer_app.MpvtkApp._dispatch = dispatch
 
     from jellyfin_mpv_shim.player_window import WindowMixin
+    lifetime.install(exit_watchdog, WindowMixin)
     original_raise = WindowMixin.raise_window
     def raise_window(self):
+        if lifetime.closing.is_set():
+            return
         import time
         import uuid
         import startup

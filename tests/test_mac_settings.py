@@ -53,6 +53,32 @@ class NativeSettingsTests(unittest.TestCase):
         self.assertEqual(len(set(all_keys)), len(all_keys))
         self.assertFalse({'allow_background', 'start_minimized', 'close_to_tray'} & set(all_keys))
         self.assertTrue(any(f['aliases'] for t in tabs for g in t['groups'] for f in g['fields']))
+        for tab in tabs:
+            for group in tab['groups']:
+                for field in group['fields']:
+                    self.assertTrue(field['note'], field['key'])
+                    if field['kind'] in ('int', 'float') and not field['options']:
+                        self.assertTrue(field['unit'], field['key'])
+        self.assertFalse({'mpv_ext_path', 'mpv_ext_start_retries', 'enable_gui'} & set(all_keys))
+
+    def test_units_do_not_change_storage_format(self):
+        self.values.update(subtitle_size=100, sync_speed_time=1000, health_check_interval=300,
+                           remote_kbps=10000, music_volume=100)
+        self.cfg.settings_schema = lambda: {key: 'int' for key in self.values}
+        self.cfg.coerce = lambda kind, value: int(value)
+        self.cfg.is_nullable = lambda key: key == 'health_check_interval'
+        fields = mac_settings.snapshot(self.browser)['tabs'][0]['groups'][0]['fields']
+        units = {field['key']: field['unit'] for field in fields}
+        self.assertEqual(units['subtitle_size'], '%')
+        self.assertEqual(units['sync_speed_time'], 'ms')
+        self.assertEqual(units['remote_kbps'], 'kbps')
+        for key, value in [('sync_speed_time', '0'), ('health_check_interval', '0'),
+                           ('music_volume', '201'), ('subtitle_size', '-1')]:
+            self.assertFalse(self.save(key, value)['ok'])
+        self.browser._set_setting.assert_not_called()
+        self.assertTrue(self.save('health_check_interval', None)['ok'])
+        self.assertTrue(self.save('remote_kbps', '7000')['ok'])
+        self.assertEqual(self.values['remote_kbps'], 7000)
 
     def test_saves_use_existing_side_effect_handler_and_coercion(self):
         self.assertEqual(self.save('speed', '1.25'), {'ok': True, 'restart': True})

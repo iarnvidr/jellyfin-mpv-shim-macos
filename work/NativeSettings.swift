@@ -306,7 +306,7 @@ final class NativeSettings: NSWindowController, NSTextFieldDelegate, NSWindowDel
                 for entry in group["fields"] as? [Model] ?? [] {
                     guard let key = entry["key"] as? String, let field = fields[key] else { continue }
                     if searching {
-                        let terms = ["title", "aliases", "note"].compactMap { field[$0] as? String }
+                        let terms = ["title", "aliases", "note", "unit"].compactMap { field[$0] as? String }
                         let choices = (field["options"] as? [[Any]] ?? []).compactMap { $0.first as? String }
                         if !matches(([name, key] + terms + choices).joined(separator: " ")) { continue }
                     }
@@ -389,6 +389,7 @@ final class NativeSettings: NSWindowController, NSTextFieldDelegate, NSWindowDel
     private func makeRow(_ field: Model, key: String) -> NSView {
         let options = field["options"] as? [[Any]] ?? []
         let label = field["title"] as? String ?? key
+        let unit = field["unit"] as? String ?? ""
         let control: NSControl
         if !options.isEmpty {
             let popup = NSPopUpButton()
@@ -406,6 +407,13 @@ final class NativeSettings: NSWindowController, NSTextFieldDelegate, NSWindowDel
         } else {
             let text = NSTextField()
             text.placeholderString = field["nullable"] as? Bool == true ? "Automatic" : nil
+            if key.hasPrefix("kb_") { text.placeholderString = "Unassigned" }
+            if key.hasSuffix("_cmd") { text.placeholderString = "No command" }
+            if key == "health_check_interval" { text.placeholderString = "Off" }
+            if !unit.isEmpty {
+                text.alignment = .right
+                text.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            }
             text.delegate = self
             control = text
         }
@@ -415,19 +423,24 @@ final class NativeSettings: NSWindowController, NSTextFieldDelegate, NSWindowDel
         }
         visibleControls[key] = control
         control.identifier = .init(key)
-        control.setAccessibilityLabel(label)
+        control.setAccessibilityLabel(unit.isEmpty ? label : "\(label), \(unit)")
         restore(control, key: key)
         var notes = [String]()
         if key == "sync_path" {
-            notes.append(field["value"] as? String ?? "Default download folder")
+            notes.append((field["value"] as? String ?? "Default download folder") + "\n")
         }
         if let note = field["note"] as? String, !note.isEmpty { notes.append(note) }
+        if !unit.isEmpty, let number = field["default"] as? NSNumber {
+            let value = NumberFormatter.localizedString(from: number, number: .decimal)
+            notes.append("Default \(value) \(unit).")
+        }
         if key == "fullscreen" && field["enabled"] as? Bool == false {
             notes.append("Turn off browser full screen to change this option.")
         }
         if field["restart"] as? Bool == true { notes.append("Requires restart.") }
-        let help = notes.joined(separator: " ")
+        let help = notes.joined(separator: " ").replacingOccurrences(of: "\n ", with: "\n")
         control.toolTip = help.isEmpty ? label : help
+        control.setAccessibilityHelp(help)
         let labels = NSStackView()
         labels.orientation = .vertical
         labels.alignment = .leading
@@ -447,20 +460,38 @@ final class NativeSettings: NSWindowController, NSTextFieldDelegate, NSWindowDel
         let error = line(errors[key] ?? "", color: .systemRed, size: 12)
         error.isHidden = errors[key] == nil
         messages[key] = error
-        let row = NSStackView(views: [labels, control])
+        let editor: NSView
+        if !unit.isEmpty, control is NSTextField {
+            let suffix = NSTextField(labelWithString: unit)
+            suffix.font = .systemFont(ofSize: 12, weight: .medium)
+            suffix.textColor = .secondaryLabelColor
+            suffix.setContentHuggingPriority(.required, for: .horizontal)
+            suffix.setContentCompressionResistancePriority(.required, for: .horizontal)
+            suffix.setAccessibilityIdentifier("unit-" + key)
+            let pair = NSStackView(views: [control, suffix])
+            pair.alignment = .centerY
+            pair.distribution = .fill
+            pair.spacing = 6
+            control.widthAnchor.constraint(greaterThanOrEqualToConstant: 92).isActive = true
+            editor = pair
+        } else {
+            editor = control
+        }
+        let row = NSStackView(views: [labels, editor])
         row.distribution = .fill
         row.alignment = .centerY
         row.spacing = 16
         row.edgeInsets = NSEdgeInsets(top: 11, left: 14, bottom: 11, right: 14)
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+        row.heightAnchor.constraint(greaterThanOrEqualTo: labels.heightAnchor, constant: 22).isActive = true
         labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14).isActive = true
+        editor.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14).isActive = true
         if control is NSTextField || control is NSPopUpButton {
             control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let preferred = control.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.39)
+            let preferred = editor.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.39)
             preferred.priority = .defaultHigh
             preferred.isActive = true
-            control.widthAnchor.constraint(lessThanOrEqualToConstant: 292).isActive = true
+            editor.widthAnchor.constraint(lessThanOrEqualToConstant: unit.isEmpty ? 292 : 176).isActive = true
         } else {
             control.setContentHuggingPriority(.required, for: .horizontal)
         }
@@ -549,6 +580,8 @@ final class NativeSettings: NSWindowController, NSTextFieldDelegate, NSWindowDel
         if let popup = control as? NSPopUpButton, let choice = popup.selectedItem?.representedObject { value = choice }
         else if let toggle = control as? NSSwitch { value = toggle.state == .on }
         else if let text = control as? NSTextField {
+            let saved = field["value"].flatMap { $0 is NSNull ? nil : String(describing: $0) } ?? ""
+            if saved == text.stringValue { return }
             value = text.stringValue.isEmpty && field["nullable"] as? Bool == true ? NSNull() : text.stringValue
         } else { return }
         save(control, key: key, value: value)

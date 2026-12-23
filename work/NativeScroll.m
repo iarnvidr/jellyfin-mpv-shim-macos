@@ -437,8 +437,28 @@ static void connectSocket(void) {
     });
 }
 
+// A crash or forced exit bypasses the core's normal shutdown. Watch only
+// our own parent and exit this helper, never another app's mpv process.
+static dispatch_source_t coreExit;
+static void monitorCoreLifetime(void) {
+    NSDictionary *env = NSProcessInfo.processInfo.environment;
+    pid_t core = [env[@"JELLYFIN_PLAYER_CORE_PID"] intValue];
+    if (core <= 1 || ![env[@"JELLYFIN_PLAYER_HOSTED"] isEqualToString:@"1"]) return;
+    if (getppid() == 1) _exit(0);
+    if (getppid() != core) return;
+    coreExit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)core,
+                                      DISPATCH_PROC_EXIT, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0));
+    if (!coreExit) return;
+    dispatch_source_set_registration_handler(coreExit, ^{
+        if (getppid() != core) _exit(0);
+    });
+    dispatch_source_set_event_handler(coreExit, ^{ _exit(0); });
+    dispatch_resume(coreExit);
+}
+
 __attribute__((constructor)) static void installNativeScrolling(void) {
     @autoreleasepool {
+        monitorCoreLifetime();
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { notifyAppHost(SIGUSR1); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidUnhideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { notifyAppHost(SIGUSR2); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillMiniaturizeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {

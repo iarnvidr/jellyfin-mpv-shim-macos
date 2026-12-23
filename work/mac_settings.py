@@ -5,6 +5,7 @@ import os
 import signal
 import threading
 from pathlib import Path
+from mac_setting_help import HOST_MANAGED, advanced_group, describe
 
 _relocation_lock = threading.Lock()
 _relocation = None
@@ -30,13 +31,13 @@ def snapshot(browser):
     cfg = browser._config()
     values, schema = cfg.get_settings(), cfg.settings_schema()
     sections = {key: [] for key in _categories}
+    advanced = {}
     for tab in cfg.FORM_TABS:
         for title, keys in cfg.sections(tab):
             fields = []
             for key in keys:
                 # The host owns Sparkle and forces these startup options.
-                if key not in schema or key in {'check_updates', 'notify_updates', 'close_to_tray',
-                                                'allow_background', 'start_minimized'}:
+                if key not in schema or key in HOST_MANAGED:
                     continue
                 options = cfg.LABELED_ENUMS.get(key)
                 if not options and callable(getattr(browser, '_dynamic_enum', None)):
@@ -47,17 +48,22 @@ def snapshot(browser):
                     options = [(str(value), value) for value in cfg.ENUMS[key]]
                 if options and values.get(key) not in [option[1] for option in options]:
                     options = [*options, (str(values.get(key)), values.get(key))]
-                fields.append(dict(key=key, title=cfg.label_for(key), kind='directory' if key == 'sync_path' else schema[key],
+                old_title = cfg.label_for(key)
+                label, unit, note = describe(key, old_title, cfg.NOTES.get(key, ''))
+                default = getattr(type(getattr(cfg, 'settings', None)), key, None) if unit else None
+                fields.append(dict(key=key, title=label, kind='directory' if key == 'sync_path' else schema[key],
                                    value=values.get(key), nullable=cfg.is_nullable(key),
                                    options=options or [], restart=key in cfg.RESTART_REQUIRED,
-                                   note=cfg.NOTES.get(key, ''),
-                                   aliases=getattr(cfg, 'SEARCH_ALIASES', {}).get(key, ''),
+                                   note=note, unit=unit, default=default,
+                                   aliases=old_title + ' ' + getattr(cfg, 'SEARCH_ALIASES', {}).get(key, ''),
                                    enabled=not (key == 'fullscreen' and values.get('browser_fullscreen'))))
             if fields:
                 # Group names are translated. Route by stable schema keys.
                 category = tab
                 if title in getattr(cfg, 'ADVANCED_GROUPS', ()):
-                    category = 'advanced'
+                    for field in fields:
+                        advanced.setdefault(advanced_group(field['key']), []).append(field)
+                    continue
                 elif tab == 'browse' and 'sync_path' in keys:
                     groups = {'Storage': [], 'Automatic downloads': [], 'Cleanup': []}
                     for field in fields:
@@ -80,6 +86,7 @@ def snapshot(browser):
                     elif 'deband' in keys or 'allow_transcode_to_h265' in keys:
                         category = 'video'
                 sections.setdefault(category, []).append(dict(title=title, fields=fields))
+    sections['advanced'] = [dict(title=name, fields=rows) for name, rows in advanced.items()]
     tabs = [dict(id=key, title=_categories.get(key, key.title()), groups=groups)
             for key, groups in sections.items() if groups]
     return dict(ok=True, tabs=tabs)
@@ -134,6 +141,16 @@ def request(command, browser, player):
                 raise
             if isinstance(value, float) and not math.isfinite(value):
                 raise ValueError('Enter a finite number.')
+            if field['unit']:
+                positive = key in ('sync_speed_time', 'playback_timeout', 'health_check_interval',
+                                   'photo_display_secs', 'reader_font_size', 'auto_download_interval_mins',
+                                   'subtitle_size', 'local_kbps', 'remote_kbps', 'auto_download_next_up_limit')
+                if key in ('music_volume', 'video_volume') and not 0 <= value <= 200:
+                    raise ValueError('Enter a volume between 0 and 200 percent.')
+                if positive and value <= 0:
+                    raise ValueError('Enter a value greater than zero.')
+                if value < 0 and key != 'auto_download_max_gb':
+                    raise ValueError('Enter zero or a positive value.')
         if field['options'] and value not in [option[1] for option in field['options']]:
             raise ValueError('Choose a value from the list.')
     except (ValueError, TypeError, KeyError) as error:
