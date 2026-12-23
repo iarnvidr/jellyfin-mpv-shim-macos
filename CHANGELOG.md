@@ -1,5 +1,10 @@
 # Changes
 
+## 0.2.18
+
+- Fixed a launch issue that could leave the player partly offscreen in a corner. The first launch centers the window and keeps it clear of the menu bar and Dock.
+- Remember window size and position now restores the window on the display where you left it. If that display is disconnected, the player opens centered on an available display.
+
 ## 0.2.17
 
 - Fixed a race during Quit that could reopen the library and leave extra player windows behind. Playback helpers also exit if the app’s core unexpectedly stops.

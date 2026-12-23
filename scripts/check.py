@@ -24,6 +24,14 @@ if sys.platform == 'darwin':
     from jellyfin_mpv_shim.mpvtk_browser import config
     import mac_settings
     with tempfile.TemporaryDirectory() as directory:
+        placement = Path(directory) / 'verify-placement'
+        subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', ROOT / 'work/NativeScroll.m',
+                        ROOT / 'tests/native/VerifyWindowPlacement.m', '-framework', 'Cocoa',
+                        '-framework', 'MediaPlayer', '-o', placement], check=True)
+        for enabled in ('1', '0'):
+            subprocess.run([placement], check=True, timeout=10, env={
+                **os.environ, 'JELLYFIN_PLAYER_MENU_LOCK': str(Path(directory) / 'instance.lock'),
+                'JELLYFIN_PLAYER_REMEMBER_WINDOW': enabled})
         helper = Path(directory) / 'verify-core-exit'
         subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', ROOT / 'work/NativeScroll.m',
                         ROOT / 'tests/native/VerifyCoreExit.m', '-framework', 'Cocoa',

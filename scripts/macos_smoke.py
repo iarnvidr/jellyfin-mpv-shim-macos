@@ -10,6 +10,8 @@ import Foundation
 let pid = pid_t(CommandLine.arguments[1])!
 let app = NSRunningApplication(processIdentifier: pid)
 let includePanels = CommandLine.arguments.contains("--panels")
+let primary = NSScreen.screens.first
+let usable = primary?.visibleFrame ?? .zero
 let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
     ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) &&
     (includePanels || ($0[kCGWindowLayer as String] as? Int) == 0)
@@ -21,6 +23,8 @@ let payload: [String: Any] = [
     "activationPolicy": app?.activationPolicy.rawValue ?? -1,
     "hidden": app?.isHidden ?? false,
     "windows": windows.count,
+    "desktop": ["X": usable.minX, "Y": (primary?.frame.maxY ?? 0) - usable.maxY,
+                "Width": usable.width, "Height": usable.height],
     "windowIDs": windows.compactMap { $0[kCGWindowNumber as String] as? Int },
     "windowNames": windows.compactMap { $0[kCGWindowName as String] as? String },
     "windowBounds": windows.compactMap { $0[kCGWindowBounds as String] as? [String: Any] }
@@ -153,6 +157,22 @@ def verify_native_menus(directory, pids):
                     'passed': True, 'pids': list(pids), 'menus': expected}
         time.sleep(.2)
     raise RuntimeError('the installed host/player did not create the native menu bar; see native-menus evidence')
+
+
+def check_window_placement(state, saved=None):
+    desktop = state['desktop']
+    actual = max(state['windowBounds'], key=lambda rect: rect['Width'] * rect['Height'])
+    expected = dict(actual)
+    if saved is None:
+        expected['X'] = desktop['X'] + (desktop['Width'] - actual['Width']) / 2
+        expected['Y'] = desktop['Y'] + (desktop['Height'] - actual['Height']) / 2
+    else:
+        expected.update(X=desktop['X'] + saved['left'], Y=desktop['Y'] + saved['top'],
+                        Width=saved['width'], Height=saved['height'])
+    if (actual['Width'] > desktop['Width'] + 2 or actual['Height'] > desktop['Height'] + 2
+            or any(abs(actual[key] - expected[key]) > 2 for key in ('X', 'Y', 'Width', 'Height'))):
+        raise RuntimeError(f'Incorrect player placement: {actual}, expected {expected} on {desktop}')
+    return actual
 
 
 def verify_same_app_restore(exe, config, env, owner_pid, probe_bin, host_pid, evidence):
@@ -593,6 +613,7 @@ def main():
             raise RuntimeError('windowed Vulkan playback did not load bundled MoltenVK')
         result['tests'].append({'name':'Vulkan uses bundled MoltenVK only','passed':True})
         if options.upgrade_check:
+            check_window_placement(json.loads(run([str(probe_bin), str(state['pid'])], timeout=10).stdout))
             result['tests'].append(verify_same_app_restore(exe,config,env,state['pid'],probe_bin,proc.pid,evidence))
         if not engine_pids(player):
             raise RuntimeError('Could not identify the active playback helper before quit')
@@ -601,6 +622,14 @@ def main():
         verify_no_engines(player, result)
         result['tests'].append({'name':'main app handles SIGTERM and exits cleanly','returncode':proc.returncode,'passed':True})
         if options.upgrade_check:
+            # Keep the display identity from the packaged app. An asymmetric
+            # offset distinguishes a real restore from simply centering again.
+            frame_file = config / 'window-frame.plist'
+            saved = plistlib.loads(frame_file.read_bytes())
+            if not saved.get('display'):
+                raise RuntimeError('Missing display identity in saved window placement')
+            saved.update(left=67, top=43, width=800, height=480)
+            frame_file.write_bytes(plistlib.dumps(saved))
             reopened=subprocess.Popen([str(exe),'--config',str(config)],env=env,stdout=log,stderr=subprocess.STDOUT)
             try:
                 deadline=time.monotonic()+30
@@ -610,6 +639,9 @@ def main():
                     time.sleep(0.5)
                 else: raise RuntimeError('no usable window after quit and reopen')
                 wait_for_browser(config)
+                restored = check_window_placement(visible_descendant(probe_bin, reopened.pid), saved)
+                result['tests'].append({'name': 'center first launch and restore saved desktop position',
+                                        'passed': True, 'bounds': restored})
             finally:
                 stop_process(reopened,evidence)
             if reopened.returncode!=0: raise RuntimeError(f'reopened app did not exit cleanly: {reopened.returncode}')
