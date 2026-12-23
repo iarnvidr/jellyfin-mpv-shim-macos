@@ -9,6 +9,7 @@
 #import <stdatomic.h>
 #import <string.h>
 #import <signal.h>
+#import "WindowPlacement.h"
 
 static dispatch_queue_t ioQueue;
 static dispatch_source_t reader;
@@ -61,30 +62,108 @@ static void publishInset(NSWindow *window, BOOL force) {
     });
 }
 
-static NSRect fitFrame(NSRect frame, NSRect bounds) {
-    frame.size.width = MIN(frame.size.width, bounds.size.width);
-    frame.size.height = MIN(frame.size.height, bounds.size.height);
-    frame.origin.x = MAX(NSMinX(bounds), MIN(frame.origin.x, NSMaxX(bounds)-frame.size.width));
-    frame.origin.y = MAX(NSMinY(bounds), MIN(frame.origin.y, NSMaxY(bounds)-frame.size.height));
-    return frame;
+static char placedKey, openingFrameKey;
+
+static void endOpening(NSWindow *window) {
+    if (window && objc_getAssociatedObject(window, &openingFrameKey))
+        objc_setAssociatedObject(window, &openingFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static NSString *displayIdentifier(NSScreen *screen) {
+    CGDirectDisplayID display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
+    if (!uuid) return @"";
+    NSString *identifier = CFBridgingRelease(CFUUIDCreateString(NULL, uuid));
+    CFRelease(uuid);
+    return identifier ?: @"";
+}
+
+static NSString *placementPath(void) {
+    NSDictionary *env = NSProcessInfo.processInfo.environment;
+    NSString *lock = env[@"JELLYFIN_PLAYER_MENU_LOCK"];
+    if (!lock.length || ![env[@"JELLYFIN_PLAYER_REMEMBER_WINDOW"] boolValue]) return nil;
+    return [lock.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"window-frame.plist"];
+}
+
+static void savePlacement(NSWindow *window) {
+    if (window != playerWindow || !objc_getAssociatedObject(window, &placedKey) ||
+        objc_getAssociatedObject(window, &openingFrameKey) ||
+        (!window.isVisible && !window.isKeyWindow) || window.isMiniaturized || window.inLiveResize || !window.screen ||
+        (window.styleMask & NSWindowStyleMaskFullScreen) ||
+        objc_getAssociatedObject(window, &fullscreenFrameKey)) return;
+    NSString *path = placementPath();
+    if (!path) return;
+    NSRect bounds = window.screen.visibleFrame;
+    if (NSIsEmptyRect(bounds) || NSIsEmptyRect(window.frame)) return;
+    NSDictionary *record = windowPlacement(fitFrame(window.frame, bounds), bounds, displayIdentifier(window.screen));
+    [record writeToFile:path atomically:YES];
+}
+
+// mpv can move a newly keyed window again while laying out the video view.
+// Keep the original target through that pass, even if the displaced frame
+// still fits on screen. Never replace the saved position with that transient one.
+static void finishOpening(NSWindow *window) {
+    NSValue *target = objc_getAssociatedObject(window, &openingFrameKey);
+    if (!target) return;
+    endOpening(window);
+    if (window != playerWindow || !window.isVisible || window.isMiniaturized ||
+        window.inLiveResize || (window.styleMask & NSWindowStyleMaskFullScreen) ||
+        objc_getAssociatedObject(window, &fullscreenFrameKey) || !window.screen) return;
+    if (!NSEqualRects(window.frame, target.rectValue)) [window setFrame:target.rectValue display:YES];
+    savePlacement(window);
 }
 
 static void attachPlayerWindow(NSWindow *window) {
     playerWindow = window;
-    // A small video can start below mpv's own resize threshold. Restoring
-    // that frame later silently fails and leaves the window filled.
-    NSScreen *screen = window.screen ?: NSScreen.mainScreen;
-    if (screen && !(window.styleMask & NSWindowStyleMaskFullScreen)) {
+    // Branding, focus and Dock activation can all attach the same window.
+    // Ignore mpv's provisional origin and place it just once, when shown.
+    NSScreen *screen = NSScreen.mainScreen ?: window.screen;
+    if (screen && (window.isVisible || window.isKeyWindow) &&
+        !(window.styleMask & NSWindowStyleMaskFullScreen) &&
+        !objc_getAssociatedObject(window, &placedKey)) {
+        NSString *path = placementPath();
+        NSDictionary *saved = path ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
+        BOOL matched = NO;
+        if (validPlacement(saved) && [saved[@"display"] length]) {
+            for (NSScreen *candidate in NSScreen.screens) {
+                if ([displayIdentifier(candidate) isEqualToString:saved[@"display"]]) {
+                    screen = candidate;
+                    matched = YES;
+                    break;
+                }
+            }
+        }
         NSRect bounds = screen.visibleFrame;
         NSSize minimum = NSMakeSize(MIN(bounds.size.width, MAX(480, window.minSize.width)),
                                     MIN(bounds.size.height, MAX(300, window.minSize.height)));
-        NSRect frame = window.frame;
-        window.minSize = minimum;
-        if (frame.size.width < minimum.width || frame.size.height < minimum.height) {
-            frame = NSInsetRect(frame, MIN(0, frame.size.width - minimum.width) / 2,
-                                MIN(0, frame.size.height - minimum.height) / 2);
-            [window setFrame:fitFrame(frame, bounds) display:YES];
+        NSRect target = openingFrame(window.frame.size, minimum, bounds, saved, matched);
+        if (validPlacement(saved)) {
+            objc_setAssociatedObject(window, &openingFrameKey, [NSValue valueWithRect:target],
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            // Video-only launches may never publish a browser layout.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                finishOpening(window);
+            });
         }
+        window.minSize = minimum;
+        if (!NSEqualRects(window.frame, target)) [window setFrame:target display:YES];
+        objc_setAssociatedObject(window, &placedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        savePlacement(window);
+        // mpv can make the window key before ordering it front. Check for
+        // a last, offscreen startup resize after that same layout pass.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (window != playerWindow || !window.isVisible || window.isMiniaturized ||
+                window.inLiveResize || (window.styleMask & NSWindowStyleMaskFullScreen) ||
+                objc_getAssociatedObject(window, &fullscreenFrameKey) || !window.screen) return;
+            NSRect available = window.screen.visibleFrame;
+            NSValue *pending = objc_getAssociatedObject(window, &openingFrameKey);
+            if (pending && !NSEqualRects(window.frame, pending.rectValue)) {
+                [window setFrame:pending.rectValue display:YES];
+            } else if (!validPlacement(saved) && !NSContainsRect(available, window.frame)) {
+                NSRect corrected = openingFrame(window.frame.size, minimum, available, saved, matched);
+                [window setFrame:corrected display:YES];
+            }
+        });
     }
     // contentLayoutRect can still describe the undecorated surface during
     // window creation. Measure again once AppKit finishes the layout pass.
@@ -97,6 +176,7 @@ static BOOL sameFrame(NSRect a, NSRect b) {
 
 static void fillPlayerWindow(NSWindow *window) {
     if (!window || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+    endOpening(window);
     NSScreen *screen = window.screen ?: NSScreen.mainScreen;
     if (!screen) return;
     NSRect available = screen.visibleFrame;
@@ -205,6 +285,7 @@ static void updateAccessibility(NSDictionary *model) {
     }
     NSView *content = window.contentView;
     if (!content) return;
+    if (window == playerWindow && [model[@"nodes"] count]) finishOpening(window);
     if (accessibilityView.superview != content) {
         [accessibilityView removeFromSuperview];
         accessibilityView = [[JellyfinAXView alloc] initWithFrame:content.bounds];
@@ -459,6 +540,18 @@ static void monitorCoreLifetime(void) {
 __attribute__((constructor)) static void installNativeScrolling(void) {
     @autoreleasepool {
         monitorCoreLifetime();
+        for (NSString *name in @[NSWindowWillMoveNotification, NSWindowWillStartLiveResizeNotification,
+                                 NSWindowWillEnterFullScreenNotification, NSWindowWillMiniaturizeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                if (note.object == playerWindow) endOpening(playerWindow);
+            }];
+        }
+        for (NSString *name in @[NSWindowDidMoveNotification, NSWindowDidResizeNotification,
+                                 NSWindowDidEndLiveResizeNotification, NSWindowWillCloseNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                savePlacement(note.object);
+            }];
+        }
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { notifyAppHost(SIGUSR1); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidUnhideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { notifyAppHost(SIGUSR2); }];
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillMiniaturizeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -477,11 +570,14 @@ __attribute__((constructor)) static void installNativeScrolling(void) {
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidExitFullScreenNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             NSWindow *window = note.object;
             NSValue *saved = objc_getAssociatedObject(window, &fullscreenFrameKey);
-            if (!saved) return;
-            objc_setAssociatedObject(window, &fullscreenFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             // Let mpv finish its delegate callback before checking the result.
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (window != playerWindow || !window.screen || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+                objc_setAssociatedObject(window, &fullscreenFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if (!saved || !objc_getAssociatedObject(window, &placedKey)) {
+                    attachPlayerWindow(window);
+                    return;
+                }
                 NSRect target = fitFrame(saved.rectValue, window.screen.visibleFrame);
                 if (!sameFrame(window.frame, target)) [window setFrame:target display:YES];
                 publishInset(window, NO);
@@ -521,6 +617,7 @@ __attribute__((constructor)) static void installNativeScrolling(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             suppressEngineNowPlaying();
             [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+                endOpening(playerWindow);
                 if (!atomic_load(&textFocused)) return event;
                 NSEventModifierFlags modifiers = event.modifierFlags;
                 BOOL command = (modifiers & NSEventModifierFlagCommand) != 0;
@@ -539,6 +636,7 @@ __attribute__((constructor)) static void installNativeScrolling(void) {
             // Browser cards and text fields retain their context actions.
             // Playback keeps using the macOS menu bar, without a fallback menu.
             [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp) handler:^NSEvent *(NSEvent *event) {
+                if (event.type == NSEventTypeLeftMouseDown) endOpening(playerWindow);
                 BOOL right = event.type == NSEventTypeRightMouseDown || event.type == NSEventTypeRightMouseUp;
                 BOOL controlClick = (event.modifierFlags & NSEventModifierFlagControl) &&
                     (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseUp);

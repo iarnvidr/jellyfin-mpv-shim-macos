@@ -204,6 +204,8 @@ def apply(resources, package):
             from player_runtime import player_environment
             import startup
             keywords['env'] = player_environment(args[0], resources, keywords.get('env') or os.environ)
+            keywords['env']['JELLYFIN_PLAYER_REMEMBER_WINDOW'] = (
+                '1' if mpv_options.settings.remember_window_size else '0')
             # The upstream default discards terminal output. Keep a bounded,
             # redacted tail, drained continuously, for startup failure reports.
             args = [*args, '--terminal=yes', '--title=Jellyfin Player', f'--volume-max={MAX_VOLUME}',
